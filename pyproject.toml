@@ -1,0 +1,20 @@
+[project]
+name = "llm-classifier-eval"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "suzalbhookle", email = "suzalbhookle@proton.me" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "pandas>=3.1.2",
+    "scikit-learn>=1.10.0",
+]
+
+[project.scripts]
+llm-classifier-eval = "llm_classifier_eval:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
