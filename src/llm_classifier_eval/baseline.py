@@ -1,0 +1,67 @@
+import time
+
+import numpy as np
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import classification_report, precision_recall_fscore_support
+
+from llm_classifier_eval.dataset import CATEGORY_MAP, load_and_split_data
+
+
+def run_baseline(train_df, test_df):
+    # Trains a TF-IDF + LogisticRegression model
+
+    print("Training TF-IDF + Logistic Regression baseline...")
+
+    # Convert raw text into numerical vectors
+    vectorizer = TfidfVectorizer(
+        max_features=5000, stop_words="english", ngram_range=(1, 2)
+    )
+    X_train = vectorizer.fit_transform(train_df["text"])
+    X_test = vectorizer.transform(test_df["text"])
+
+    # Train LogisticRegression
+    clf = LogisticRegression(max_iter=1000, random_state=42)
+    clf.fit(X_train, train_df["label"])
+
+    # Running prediction one at a time to simulate api
+    preds = []
+    latencies_ms = []
+
+    for i in range(X_test.shape[0]):
+        t0 = time.perf_counter()
+        pred = clf.predict(X_test[i])[0]
+        latencies_ms.append((time.perf_counter() - t0) * 1000)
+        preds.append(pred)
+
+    # Calculate macro metrics
+    labels = list(CATEGORY_MAP.values())
+    precision, recall, f1, _ = precision_recall_fscore_support(
+        test_df["label"], preds, labels=labels, average="macro", zero_division=0
+    )
+
+    results = {
+        "model": "TF-IDF + Logistic Regression",
+        "macro_f1": f1,
+        "macro_precision": precision,
+        "macro_recall": recall,
+        "p50_latency_ms": np.percentile(latencies_ms, 50),
+        "p95_latency_ms": np.percentile(latencies_ms, 95),
+        "classification_report": classification_report(
+            test_df["label"], preds, labels=labels
+        ),
+    }
+
+    return results
+
+
+if __name__ == "__main__":
+    train, test = load_and_split_data()
+    results = run_baseline(train, test)
+
+    print(f"\n--- {results['model']} ---")
+    print(f"Macro F1 Score: {results['macro_f1']:.4f}")
+    print(f"p50 Latency:    {results['p50_latency_ms']:.2f} ms")
+    print(f"p95 Latency:    {results['p95_latency_ms']:.2f} ms")
+    print("\nDetailed Report:")
+    print(results["classification_report"])
