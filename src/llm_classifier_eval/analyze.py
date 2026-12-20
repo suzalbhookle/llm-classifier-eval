@@ -108,13 +108,14 @@ def write_summary(report: dict, path: Path) -> None:
         lo, hi = r["macro_f1_ci95"]
         return f"[{lo:.3f}, {hi:.3f}]"
 
+    models = ", ".join(f"`{m}`" for m in report["llm_models"]) or "n/a"
     md = [
         "# Classifier Evaluation: Trained Baseline vs LLM",
         "",
         f"- Generated: {report['generated_at']}",
         f"- Test set: {report['test_size']} tickets ({report['test_per_class']} per class, seed 42)",
         f"- Training set (baseline only): {report['train_size']} labeled tickets",
-        f"- LLM model: `{report['llm_model'] or 'n/a'}`",
+        f"- LLM models: {models}",
         "",
         "## Results",
         "",
@@ -128,11 +129,18 @@ def write_summary(report: dict, path: Path) -> None:
             f"| {r.get('api_error_rate', 0):.1%} | {r.get('schema_failure_rate', 0):.1%} "
             f"| {r['n_scored']}/{r['n_total']} |"
         )
+    full = report.get("baseline_full_test")
+    if full:
+        md += [
+            "",
+            f"The baseline was also scored on the **full test split** ({full['n_total']} tickets): "
+            f"macro F1 {full['macro_f1']:.3f}, 95% CI {fmt_ci(full)}.",
+        ]
     if report["llm"]:
         md += ["", "Token usage (LLM):", ""]
         for r in report["llm"]:
             md.append(
-                f"- {r['strategy']}: {r['prompt_tokens']:,} prompt + "
+                f"- {r['key']}: {r['prompt_tokens']:,} prompt + "
                 f"{r['completion_tokens']:,} completion tokens"
             )
     md += [
@@ -146,7 +154,7 @@ def write_summary(report: dict, path: Path) -> None:
         "- API errors (429/402/5xx) are left out of LLM scoring and latency. They measure the "
         "provider, not the model. Schema failures are scored as wrong answers.",
         "- Baseline latency is in-process CPU inference. LLM latency includes the network round trip.",
-        f"- With only {report['test_per_class']} tickets per class the CIs are wide, so read small gaps as ties.",
+        f"- {report['test_per_class']} tickets per class: read gaps inside the 95% CIs as ties.",
         "",
         "## Baseline per-class report",
         "",
@@ -158,60 +166,90 @@ def write_summary(report: dict, path: Path) -> None:
     path.write_text("\n".join(md))
 
 
+def parse_models(arg: str | None) -> list[str]:
+    raw = arg or os.getenv("EVAL_MODELS") or os.getenv("EVAL_MODEL") or "gpt-4o-mini"
+    return [m.strip() for m in raw.split(",") if m.strip()]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test-per-class", type=int, default=15)
     parser.add_argument("--sleep-sec", type=float, default=float(os.getenv("SLEEP_SEC", "0.5")))
     parser.add_argument("--skip-llm", action="store_true", help="Baseline only (no API calls)")
+    parser.add_argument(
+        "--models",
+        help="Comma-separated model IDs (default: $EVAL_MODELS, then $EVAL_MODEL)",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=ARTIFACTS,
+        help="Where to write outputs; point smoke tests elsewhere to keep artifacts/ intact",
+    )
     args = parser.parse_args()
+    out = args.out_dir
 
     train_df, test_df = load_and_split_data(test_per_class=args.test_per_class)
 
     baseline = run_baseline(train_df, test_df)
     add_ci(baseline, test_df)
 
-    llm_results, model_name = [], None
+    # The classifier is free to run, so also score it on the whole test split
+    _, full_test_df = load_and_split_data(test_per_class=None)
+    baseline_full = run_baseline(train_df, full_test_df)
+    baseline_full["model"] += " (full test split)"
+    add_ci(baseline_full, full_test_df)
+
+    llm_results, models = [], []
     if not args.skip_llm:
-        client, model_name = make_client()
-        for strategy in ("zero_shot", "few_shot_cot"):
-            res = evaluate_llm(test_df, client, model_name, strategy, sleep_sec=args.sleep_sec)
-            add_ci(res, test_df)
-            llm_results.append(res)
+        client, _ = make_client()
+        models = parse_models(args.models)
+        for model in models:
+            for strategy in ("zero_shot", "few_shot_cot"):
+                res = evaluate_llm(test_df, client, model, strategy, sleep_sec=args.sleep_sec)
+                add_ci(res, test_df)
+                llm_results.append(res)
 
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "test_per_class": args.test_per_class,
         "test_size": len(test_df),
         "train_size": len(train_df),
-        "llm_model": model_name,
+        "llm_models": models,
         "baseline": baseline,
+        "baseline_full_test": baseline_full,
         "llm": llm_results,
     }
     report["recommendation"] = recommend(baseline, llm_results)
 
-    ARTIFACTS.mkdir(exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
 
     # JSON report without bulky per-row lists
     def slim(r):
         return {k: v for k, v in r.items() if k not in ("predictions", "error_details")}
 
-    json_report = {**report, "baseline": slim(baseline), "llm": [slim(r) for r in llm_results]}
-    (ARTIFACTS / "eval_report.json").write_text(json.dumps(json_report, indent=2, default=str))
+    json_report = {
+        **report,
+        "baseline": slim(baseline),
+        "baseline_full_test": slim(baseline_full),
+        "llm": [slim(r) for r in llm_results],
+    }
+    (out / "eval_report.json").write_text(json.dumps(json_report, indent=2, default=str))
 
-    write_summary(report, ARTIFACTS / "eval_summary.md")
+    write_summary(report, out / "eval_summary.md")
 
     # Misclassifications: one row per ticket that at least one system got wrong
     mis = test_df[["text", "label"]].copy()
     mis["baseline_pred"] = baseline["predictions"]
     for r in llm_results:
-        mis[f"{r['strategy']}_pred"] = r["predictions"]
-        mis[f"{r['strategy']}_error"] = r["error_details"]
+        mis[f"{r['key']}_pred"] = r["predictions"]
+        mis[f"{r['key']}_error"] = r["error_details"]
     pred_cols = [c for c in mis.columns if c.endswith("_pred")]
     wrong = mis[pred_cols].ne(mis["label"], axis=0).any(axis=1)
-    mis[wrong].to_csv(ARTIFACTS / "misclassifications.csv", index_label="test_idx")
+    mis[wrong].to_csv(out / "misclassifications.csv", index_label="test_idx")
 
     print("\n" + "\n".join(report["recommendation"]))
-    print(f"\nWrote {ARTIFACTS}/eval_report.json, eval_summary.md, misclassifications.csv")
+    print(f"\nWrote {out}/eval_report.json, eval_summary.md, misclassifications.csv")
 
 
 if __name__ == "__main__":

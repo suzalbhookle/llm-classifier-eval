@@ -166,7 +166,10 @@ def evaluate_llm(
 
     return {
         "model": f"LLM ({model}) - {strategy}",
+        "llm_model": model,
         "strategy": strategy,
+        # Short unique key, used for CSV column names
+        "key": f"{model.split('/')[-1]}:{strategy}",
         "n_total": n,
         "n_scored": len(answered),
         "macro_f1": float(f1),

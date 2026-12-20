@@ -34,7 +34,11 @@ def clean_to_dataframe(raw_data) -> pd.DataFrame:
     return df
 
 
-def load_and_split_data(test_per_class: int = 15, seed: int = 42):
+def load_and_split_data(test_per_class: int | None = 15, seed: int = 42):
+    """Return (train_df, test_df).
+
+    test_per_class=None returns the full cleaned test split instead of a stratified sample.
+    """
     categories = list(CATEGORY_MAP.keys())
 
     # Fetching the data without metadata leakage
@@ -47,6 +51,9 @@ def load_and_split_data(test_per_class: int = 15, seed: int = 42):
 
     train_df = clean_to_dataframe(raw_train)
     test_df = clean_to_dataframe(raw_test)
+
+    if test_per_class is None:
+        return train_df, test_df
 
     # Stratified sampling: Get exactly `test_per_class` rows for each label
     stratified_test = (
