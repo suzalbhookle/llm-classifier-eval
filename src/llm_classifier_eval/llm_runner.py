@@ -19,7 +19,7 @@ Strategy = Literal["zero_shot", "few_shot_cot"]
 API_ERROR = "API_ERROR"
 SCHEMA_FAILURE = "SCHEMA_FAILURE"
 
-# 401 bad key, 402 no credits, 403 key/spend limit: retrying cannot succeed
+# 401 bad key, 403 key/spend limit, 402 still failing after retries: stop the run
 FATAL_STATUS = {401, 402, 403}
 
 
@@ -53,13 +53,19 @@ FEW_SHOT_PREFIX = (
 ZERO_SHOT_PREFIX = 'Classify the following text using the JSON key "label":\n'
 
 
+def _is_retryable(e: openai.APIError) -> bool:
+    # 429 rate limit, and 402 too: OpenRouter returns 402 when *in-flight* requests
+    # would exceed the balance ("Retry after in-flight requests settle"). If credits
+    # are really gone, the 402 persists and becomes fatal once retries run out.
+    return isinstance(e, openai.RateLimitError) or getattr(e, "status_code", None) == 402
+
+
 def _call_with_backoff(
     client: OpenAI, model: str, messages: list, max_retries: int, base_delay: float
 ):
-    """Call the chat endpoint, retrying only on HTTP 429 with exponential backoff.
+    """Call the chat endpoint, retrying 429 and 402 with exponential backoff.
 
-    Any other APIError (402, 5xx, connection) is raised immediately: retrying a
-    payment or auth error just burns time.
+    Other errors (401, 403, 5xx, connection) are raised immediately.
     """
     for attempt in range(max_retries + 1):
         try:
@@ -69,11 +75,12 @@ def _call_with_backoff(
                 response_format={"type": "json_object"},
                 messages=messages,
             )
-        except openai.RateLimitError:
-            if attempt == max_retries:
+        except openai.APIError as e:
+            if not _is_retryable(e) or attempt == max_retries:
                 raise
             delay = base_delay * (2**attempt)
-            print(f"  429 rate limited; retry {attempt + 1}/{max_retries} in {delay:.1f}s")
+            status = getattr(e, "status_code", "?")
+            print(f"  HTTP {status}; retry {attempt + 1}/{max_retries} in {delay:.1f}s")
             time.sleep(delay)
 
 

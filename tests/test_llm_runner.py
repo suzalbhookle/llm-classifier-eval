@@ -123,7 +123,6 @@ def test_rate_limit_exhausted_becomes_api_error(test_df, no_sleep):
     "cls,status",
     [
         (openai.AuthenticationError, 401),
-        (openai.APIStatusError, 402),
         (openai.PermissionDeniedError, 403),
     ],
 )
@@ -135,3 +134,20 @@ def test_fatal_status_stops_early(test_df, no_sleep, cls, status):
     assert res["api_error_rate"] == 1.0
     assert res["n_scored"] == 0
     assert math.isnan(res["macro_f1"]) and math.isnan(res["p50_latency_ms"])
+
+
+def test_transient_402_is_retried(test_df, no_sleep):
+    # OpenRouter: "would exceed your available credits given your current in-flight requests"
+    client = FakeClient(
+        [api_error(openai.APIStatusError, 402)] + [_ok(lbl) for lbl in test_df["label"]]
+    )
+    res = evaluate_llm(test_df, client, "m", "zero_shot", sleep_sec=0, base_delay=1.0)
+    assert client.calls == 5
+    assert res["api_error_rate"] == 0 and res["macro_f1"] == 1.0
+
+
+def test_persistent_402_stops_early_after_retries(test_df, no_sleep):
+    client = FakeClient([api_error(openai.APIStatusError, 402) for _ in range(3)])
+    res = evaluate_llm(test_df, client, "m", "zero_shot", sleep_sec=0, max_retries=2)
+    assert client.calls == 3  # 1 try + 2 retries, then the rest of the run is skipped
+    assert res["predictions"] == [API_ERROR] * 4

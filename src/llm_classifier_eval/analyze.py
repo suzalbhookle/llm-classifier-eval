@@ -24,7 +24,7 @@ from llm_classifier_eval.llm_runner import API_ERROR, evaluate_llm, make_client
 ARTIFACTS = Path("artifacts")
 LABELS = list(CATEGORY_MAP.values())
 
-# Below this F1 gap the systems are treated as tied unless CIs clearly separate
+# Below this F1 gap the systems are treated as tied even if the difference is significant
 MIN_MEANINGFUL_F1_GAP = 0.03
 
 # A run with more API errors than this scored too few tickets to be compared fairly
@@ -48,6 +48,37 @@ def bootstrap_f1_ci(y_true, y_pred, n_boot: int = 1000, seed: int = 42) -> tuple
             f1_score(y_true[idx], y_pred[idx], labels=LABELS, average="macro", zero_division=0)
         )
     return float(np.percentile(scores, 2.5)), float(np.percentile(scores, 97.5))
+
+
+def paired_bootstrap_f1_diff_ci(
+    y_true, y_a, y_b, n_boot: int = 1000, seed: int = 42
+) -> tuple[float, float]:
+    """95% CI for macro F1(a) - F1(b), both scored on the same tickets.
+
+    Resampling the same rows for both systems cancels ticket difficulty, so this is
+    much tighter (and correct) compared with checking whether two separate CIs overlap.
+    """
+    y_true, y_a, y_b = np.asarray(y_true), np.asarray(y_a), np.asarray(y_b)
+    if len(y_true) == 0:
+        return float("nan"), float("nan")
+    rng = np.random.default_rng(seed)
+    diffs = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, len(y_true), len(y_true))
+        f = lambda y: f1_score(  # noqa: E731
+            y_true[idx], y[idx], labels=LABELS, average="macro", zero_division=0
+        )
+        diffs.append(f(y_a) - f(y_b))
+    return float(np.percentile(diffs, 2.5)), float(np.percentile(diffs, 97.5))
+
+
+def add_paired_diff(res: dict, baseline: dict, test_df: pd.DataFrame) -> None:
+    keep = [i for i, p in enumerate(res["predictions"]) if p != API_ERROR]
+    res["f1_diff_vs_baseline_ci95"] = paired_bootstrap_f1_diff_ci(
+        test_df["label"].iloc[keep].tolist(),
+        [res["predictions"][i] for i in keep],
+        [baseline["predictions"][i] for i in keep],
+    )
 
 
 def add_ci(res: dict, test_df: pd.DataFrame) -> None:
@@ -76,14 +107,14 @@ def recommend(baseline: dict, llms: list[dict]) -> list[str]:
         ]
     best = max(usable, key=lambda r: r["macro_f1"])
     gap = best["macro_f1"] - baseline["macro_f1"]
-    b_lo, b_hi = baseline["macro_f1_ci95"]
-    l_lo, l_hi = best["macro_f1_ci95"]
-    ci_overlap = not (l_lo > b_hi or b_lo > l_hi)
+    d_lo, d_hi = best["f1_diff_vs_baseline_ci95"]
+    significant = d_lo > 0 or d_hi < 0
     speedup = best["p50_latency_ms"] / baseline["p50_latency_ms"]
 
     lines = [
         f"- Best LLM setup: **{best['model']}** (macro F1 {best['macro_f1']:.3f}) "
-        f"vs baseline {baseline['macro_f1']:.3f} (gap {gap:+.3f}).",
+        f"vs baseline {baseline['macro_f1']:.3f} (gap {gap:+.3f}, paired 95% CI "
+        f"[{d_lo:+.3f}, {d_hi:+.3f}]).",
         f"- Latency: the LLM's p50 is about **{speedup:,.0f}x** the baseline's "
         f"({best['p50_latency_ms']:.0f} ms vs {baseline['p50_latency_ms']:.2f} ms).",
         f"- LLM reliability: {best['api_error_rate']:.1%} API errors, "
@@ -96,22 +127,26 @@ def recommend(baseline: dict, llms: list[dict]) -> list[str]:
             "LLM because of API errors, so its F1 covers a smaller sample."
         )
 
-    if gap > MIN_MEANINGFUL_F1_GAP and not ci_overlap:
+    if gap > MIN_MEANINGFUL_F1_GAP and significant:
         verdict = (
-            "**Verdict: use the LLM.** It is clearly more accurate, and the 95% CIs do not overlap. "
-            "That has to be worth its per-request cost, its latency and its dependency on a vendor."
+            f"**Verdict: it depends on your latency and cost budget.** The LLM is significantly "
+            f"more accurate (+{gap:.3f} F1; the paired 95% CI excludes zero), but about "
+            f"{speedup:,.0f}x slower and paid per request. Use it where accuracy matters more "
+            "than speed and cost (low volume, high cost of misrouting). Train the classifier "
+            "for high-volume or real-time routing."
         )
-    elif gap < -MIN_MEANINGFUL_F1_GAP and not ci_overlap:
+    elif gap < -MIN_MEANINGFUL_F1_GAP and significant:
         verdict = (
-            "**Verdict: train the classifier.** It is clearly more accurate, orders of magnitude "
-            "faster, and costs nothing per prediction."
+            "**Verdict: train the classifier.** It is significantly more accurate, orders of "
+            "magnitude faster, and costs nothing per prediction."
         )
     else:
         verdict = (
             "**Verdict: train the classifier.** The accuracy difference is within noise "
-            "(the 95% CIs overlap), so the trained model wins on latency, cost and determinism. "
-            "Prefer an LLM only when labeled training data is unavailable or the label set "
-            "changes often."
+            "(the paired 95% CI includes zero, or the gap is under "
+            f"{MIN_MEANINGFUL_F1_GAP}), so the trained model wins on latency, cost and "
+            "determinism. Prefer an LLM only when labeled training data is unavailable or "
+            "the label set changes often."
         )
     lines.append("")
     lines.append(verdict)
@@ -125,6 +160,12 @@ def write_summary(report: dict, path: Path) -> None:
         lo, hi = r["macro_f1_ci95"]
         return f"[{lo:.3f}, {hi:.3f}]"
 
+    def fmt_diff(r):
+        if "f1_diff_vs_baseline_ci95" not in r:
+            return "n/a"
+        lo, hi = r["f1_diff_vs_baseline_ci95"]
+        return f"{r['macro_f1'] - report['baseline']['macro_f1']:+.3f} [{lo:+.3f}, {hi:+.3f}]"
+
     models = ", ".join(f"`{m}`" for m in report["llm_models"]) or "n/a"
     md = [
         "# Classifier Evaluation: Trained Baseline vs LLM",
@@ -136,13 +177,13 @@ def write_summary(report: dict, path: Path) -> None:
         "",
         "## Results",
         "",
-        "| System | Macro F1 | F1 95% CI | Precision | Recall | p50 ms | p95 ms | API err | Schema fail | Scored |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| System | Macro F1 | F1 95% CI | ΔF1 vs baseline (paired 95% CI) | Precision | Recall | p50 ms | p95 ms | API err | Schema fail | Scored |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         name = r["model"] if "api_error_rate" not in r or is_complete(r) else f"⚠️ {r['model']} (incomplete)"
         md.append(
-            f"| {name} | {r['macro_f1']:.3f} | {fmt_ci(r)} | {r['macro_precision']:.3f} "
+            f"| {name} | {r['macro_f1']:.3f} | {fmt_ci(r)} | {fmt_diff(r)} | {r['macro_precision']:.3f} "
             f"| {r['macro_recall']:.3f} | {r['p50_latency_ms']:.2f} | {r['p95_latency_ms']:.2f} "
             f"| {r.get('api_error_rate', 0):.1%} | {r.get('schema_failure_rate', 0):.1%} "
             f"| {r['n_scored']}/{r['n_total']} |"
@@ -172,7 +213,8 @@ def write_summary(report: dict, path: Path) -> None:
         "- API errors (429/402/5xx) are left out of LLM scoring and latency. They measure the "
         "provider, not the model. Schema failures are scored as wrong answers.",
         "- Baseline latency is in-process CPU inference. LLM latency includes the network round trip.",
-        f"- {report['test_per_class']} tickets per class: read gaps inside the 95% CIs as ties.",
+        "- Significance uses a paired bootstrap of the F1 difference on the same tickets. "
+        "Overlapping per-system CIs alone do not mean the systems are tied.",
         "",
         "## Baseline per-class report",
         "",
@@ -226,6 +268,7 @@ def main() -> None:
             for strategy in ("zero_shot", "few_shot_cot"):
                 res = evaluate_llm(test_df, client, model, strategy, sleep_sec=args.sleep_sec)
                 add_ci(res, test_df)
+                add_paired_diff(res, baseline, test_df)
                 llm_results.append(res)
 
     report = {
