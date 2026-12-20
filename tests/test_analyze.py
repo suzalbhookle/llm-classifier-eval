@@ -57,6 +57,15 @@ def test_picks_best_llm_and_handles_all_failed():
     assert "no quality comparison" in recommend(BASE, [_sys(float("nan"), (math.nan, math.nan))])[0]
 
 
+def test_incomplete_run_is_excluded_from_ranking():
+    # Mirrors a real run: credits ran out, the few scored rows looked "perfect"
+    partial = _sys(0.99, (0.98, 1.0), model="partial")
+    partial.update(api_error_rate=0.78, n_scored=65)
+    out = "\n".join(recommend(BASE, [partial, _sys(0.80, (0.75, 0.85), model="full")]))
+    assert "**full**" in out
+    assert "Excluded **partial**" in out and "use the LLM" not in out
+
+
 def test_parse_models(monkeypatch):
     monkeypatch.delenv("EVAL_MODELS", raising=False)
     monkeypatch.setenv("EVAL_MODEL", "solo")

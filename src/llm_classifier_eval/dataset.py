@@ -59,6 +59,8 @@ def load_and_split_data(test_per_class: int | None = 15, seed: int = 42):
     stratified_test = (
         test_df.groupby("label", group_keys=False)
         .sample(n=test_per_class, random_state=seed)
+        # Shuffle so a run cut short (quota, credits) still covers every class
+        .sample(frac=1, random_state=seed)
         .reset_index(drop=True)
     )
 

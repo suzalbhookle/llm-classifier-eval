@@ -27,6 +27,13 @@ LABELS = list(CATEGORY_MAP.values())
 # Below this F1 gap the systems are treated as tied unless CIs clearly separate
 MIN_MEANINGFUL_F1_GAP = 0.03
 
+# A run with more API errors than this scored too few tickets to be compared fairly
+MAX_API_ERROR_RATE = 0.05
+
+
+def is_complete(res: dict) -> bool:
+    return not math.isnan(res["macro_f1"]) and res["api_error_rate"] <= MAX_API_ERROR_RATE
+
 
 def bootstrap_f1_ci(y_true, y_pred, n_boot: int = 1000, seed: int = 42) -> tuple[float, float]:
     """95% bootstrap CI for macro F1. Small test sets make point estimates noisy."""
@@ -55,9 +62,18 @@ def recommend(baseline: dict, llms: list[dict]) -> list[str]:
     if not llms:
         return ["LLM runs were skipped; only the baseline was measured."]
 
-    usable = [r for r in llms if not math.isnan(r["macro_f1"])]
+    usable = [r for r in llms if is_complete(r)]
+    excluded = [
+        f"- Excluded **{r['model']}**: {r['api_error_rate']:.1%} API errors, only "
+        f"{r['n_scored']}/{r['n_total']} tickets scored, so its F1 is not comparable."
+        for r in llms
+        if not is_complete(r)
+    ]
     if not usable:
-        return ["Every LLM request failed at the API layer; no quality comparison is possible."]
+        return [
+            "No LLM run completed with few enough API errors; no quality comparison is possible.",
+            *excluded,
+        ]
     best = max(usable, key=lambda r: r["macro_f1"])
     gap = best["macro_f1"] - baseline["macro_f1"]
     b_lo, b_hi = baseline["macro_f1_ci95"]
@@ -72,6 +88,7 @@ def recommend(baseline: dict, llms: list[dict]) -> list[str]:
         f"({best['p50_latency_ms']:.0f} ms vs {baseline['p50_latency_ms']:.2f} ms).",
         f"- LLM reliability: {best['api_error_rate']:.1%} API errors, "
         f"{best['schema_failure_rate']:.1%} schema failures.",
+        *excluded,
     ]
     if best["n_scored"] < best["n_total"]:
         lines.append(
@@ -123,8 +140,9 @@ def write_summary(report: dict, path: Path) -> None:
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
+        name = r["model"] if "api_error_rate" not in r or is_complete(r) else f"⚠️ {r['model']} (incomplete)"
         md.append(
-            f"| {r['model']} | {r['macro_f1']:.3f} | {fmt_ci(r)} | {r['macro_precision']:.3f} "
+            f"| {name} | {r['macro_f1']:.3f} | {fmt_ci(r)} | {r['macro_precision']:.3f} "
             f"| {r['macro_recall']:.3f} | {r['p50_latency_ms']:.2f} | {r['p95_latency_ms']:.2f} "
             f"| {r.get('api_error_rate', 0):.1%} | {r.get('schema_failure_rate', 0):.1%} "
             f"| {r['n_scored']}/{r['n_total']} |"

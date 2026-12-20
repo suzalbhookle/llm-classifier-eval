@@ -37,3 +37,14 @@ def test_drops_short_texts_after_cleaning():
 def test_truncates_to_1200_chars():
     df = clean_to_dataframe(_raw(["z" * 5000], [0], NAMES))
     assert len(df["text"].iloc[0]) == 1200
+
+
+def test_stratified_split_is_shuffled_and_deterministic():
+    from llm_classifier_eval.dataset import load_and_split_data
+
+    _, a = load_and_split_data(test_per_class=5)
+    _, b = load_and_split_data(test_per_class=5)
+    assert a.equals(b)
+    assert a["label"].value_counts().tolist() == [5, 5, 5, 5]
+    # Classes are interleaved, so a truncated run still sees more than one class
+    assert a["label"].iloc[:8].nunique() > 1
