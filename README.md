@@ -10,23 +10,27 @@ endpoint: OpenRouter, Groq, Ollama, OpenAI and others.
 
 ## TL;DR: findings
 
-| System | Macro F1 | ΔF1 vs baseline (paired 95% CI) | p50 latency | Cost / 1k tickets* |
+| System | Macro F1 | ΔF1 vs baseline (paired 95% CI) | p50 latency (from raw text) | Cost / 1k tickets* |
 |---|---|---|---|---|
-| **TF-IDF + Logistic Regression** | 0.872 | n/a | **0.18 ms** | **$0** |
+| **TF-IDF + Logistic Regression** | 0.872 | n/a | **0.45 ms** | **$0** |
 | Llama 3.1 8B, zero-shot | 0.829 | −0.044 [−0.092, +0.005] | 238 ms | $0.013 |
 | Llama 3.1 8B, few-shot CoT | 0.861 | −0.011 [−0.062, +0.032] | 273 ms | $0.022 |
 | Llama 3.3 70B, zero-shot | 0.864 | −0.008 [−0.051, +0.035] | 773 ms | $0.138 |
 | **Llama 3.3 70B, few-shot CoT** | **0.922** | **+0.050 [+0.011, +0.087]** | 1,181 ms | $0.253 |
 
-<sub>*Computed from measured token usage and OpenRouter's listed prices on 2026-12-20.</sub>
+<sub>*Computed from measured token usage and OpenRouter's listed prices on 2026-12-20.
+Both latencies start from raw text: the classifier figure includes TF-IDF vectorization
+(see section 3).</sub>
 
-- **The 8B model never beats the trained classifier.** Zero-shot is worse, and few-shot is
-  statistically tied with it while being about 1,500× slower and paid per request.
-- **The 70B model zero-shot is also only a tie.** A bigger model alone doesn't win.
+- **The 8B model never beats the trained classifier.** Zero-shot is worse (just short of
+  significant), and few-shot is not significantly different from it, while being about
+  600× slower and paid per request.
+- **The 70B model zero-shot is not significantly different from the classifier either.**
+  A bigger model alone doesn't win.
 - **The 70B model with few-shot CoT is the only setup that wins,** by +0.050 macro F1. It is
   significant: the paired 95% CI excludes zero. It fixes 26 of the baseline's 38 errors and
-  makes 12 new ones. But it is about **6,700× slower** (1.2 s vs 0.18 ms per ticket) and
-  costs about $0.25 per 1,000 tickets.
+  makes 12 new ones. But it is about **2,600× slower** (1.2 s vs 0.45 ms per ticket, both
+  from raw text) and costs about $0.25 per 1,000 tickets.
 
 ### The best answer is both: a hybrid router
 
@@ -47,7 +51,10 @@ didn't fix a routing rate before running the sweep, so no row is presented as "t
 | Hybrid, 9–43% routed to the 70B | 0.913–0.937 | every CI includes 0 | **< 1 ms** | 1.3–2.4 s | $0.020–0.098 |
 
 - **From about 9% routed upward, the hybrid's accuracy is statistically indistinguishable
-  from the 70B on every ticket,** at 8–39% of the cost. Its point estimates go slightly
+  from the 70B on every ticket,** at 8–39% of the cost. *Indistinguishable is not the same
+  as equivalent.* At 8.7% routed the paired CI is [−0.040, +0.023], so the hybrid could
+  still be up to 4 F1 points worse. Proving equivalence would need a pre-set margin and
+  a CI that falls entirely inside it, which 300 tickets can't deliver at a ±0.01 margin. Its point estimates go slightly
   above the 70B at the highest routing rates (+0.015 at 43%), but that is **not**
   significant: [−0.004, +0.034].
 - **The median ticket never touches the network.** p50 latency stays under 1 ms at every
@@ -62,10 +69,10 @@ didn't fix a routing rate before running the sweep, so no row is presented as "t
 - For high-volume or real-time routing, **train the classifier.**
 - When accuracy matters, **use the hybrid router** and choose the routing rate from your
   cost and p95 budget.
-- In this experiment, sending every ticket to the 70B bought no measurable accuracy over a
-  hybrid routing 9% or more, at 2.6–13× the cost.
-- Small LLMs are not worth it for this task: the trained model matches or beats them on
-  every axis.
+- In this experiment, sending every ticket to the 70B bought no *detectable* accuracy over
+  a hybrid routing 9% or more, at 2.6–13× the cost. A small gain isn't ruled out.
+- Small LLMs are not worth it for this task. They are never significantly more accurate
+  than the trained model, and they are hundreds of times slower and paid per request.
 
 Sources: [`artifacts/eval_summary.md`](artifacts/eval_summary.md) and
 [`artifacts/hybrid_summary.md`](artifacts/hybrid_summary.md), plus their `.json` reports.
@@ -94,8 +101,8 @@ Five systems classify the same 300 test tickets (75 per class):
 
 Every LLM response is checked against a strict Pydantic schema, so a reply has to name one
 of the four labels exactly. The baseline is also scored on the **full test split** of
-1,489 tickets, since it costs nothing to run: macro F1 0.868 [0.850, 0.885]. That matches
-its score on the 300-ticket sample.
+1,489 tickets, since it costs nothing to run: macro F1 0.868 [0.850, 0.885]. That is
+consistent with its 0.872 on the 300-ticket sample.
 
 ### Pipeline
 
@@ -199,7 +206,8 @@ that at least one system got wrong, with every system's prediction side by side.
 
 | System | p50 | p95 |
 |---|---|---|
-| TF-IDF + LR (in-process CPU) | 0.18 ms | 0.23 ms |
+| TF-IDF + LR, from raw text (vectorize + predict) | 0.45 ms | 0.70 ms |
+| TF-IDF + LR, excluding vectorization | 0.18 ms | 0.23 ms |
 | 8B zero-shot | 238 ms | 360 ms |
 | 8B few-shot CoT | 273 ms | 384 ms |
 | 70B zero-shot | 773 ms | 3,554 ms |
@@ -255,14 +263,17 @@ p95 2,834 ms, $0.253 per 1,000 tickets.
   part of any difference is run-to-run LLM variation. The paired test compares the systems
   as they actually ran. As an example of that variation, an earlier run of this sweep scored
   0.940 at 43% routed, against 0.937 here.
-- **Why classifier latency differs between reports.** Measured on the same 300 tickets:
+- **Why two classifier latencies appear.** Measured on the same 300 tickets:
   - TF-IDF vectorization of the raw text: **0.31 ms**
-  - `predict` on already vectorized text: 0.18 ms, the figure in the main report
+  - `predict` on already vectorized text: 0.18 ms
   - `predict_proba` on already vectorized text: 0.13 ms
 
-  The router has to start from raw text, so its 0.45 ms is vectorization plus
-  `predict_proba`. The main report's 0.18 ms leaves vectorization out. It's not
-  `predict_proba` overhead: that's slightly *faster* than `predict` here.
+  An LLM receives raw text, so the fair comparison is from raw text, about **0.45 ms**.
+  That's the figure this README uses for every speed ratio. The committed
+  [`eval_summary.md`](artifacts/eval_summary.md) was generated before `baseline.py` timed
+  from raw text, so its 0.18 ms and "6,703x" exclude vectorization. The current code
+  measures from raw text (0.40–0.44 ms p50 across three runs), so a re-run will report the
+  smaller ratio.
 
 ### When an LLM is the right choice
 

@@ -212,7 +212,8 @@ def write_summary(report: dict, path: Path) -> None:
         "",
         "- API errors (429/402/5xx) are left out of LLM scoring and latency. They measure the "
         "provider, not the model. Schema failures are scored as wrong answers.",
-        "- Baseline latency is in-process CPU inference. LLM latency includes the network round trip.",
+        "- Baseline latency is in-process CPU inference from raw text (TF-IDF + predict). "
+        "LLM latency includes the network round trip.",
         "- Significance uses a paired bootstrap of the F1 difference on the same tickets. "
         "Overlapping per-system CIs alone do not mean the systems are tied.",
         "",

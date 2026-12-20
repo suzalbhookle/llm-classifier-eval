@@ -27,16 +27,16 @@ def run_baseline(train_df, test_df):
     pipe = make_pipeline()
     vectorizer, clf = pipe.named_steps["tfidf"], pipe.named_steps["clf"]
     X_train = vectorizer.fit_transform(train_df["text"])
-    X_test = vectorizer.transform(test_df["text"])
     clf.fit(X_train, train_df["label"])
 
-    # Running prediction one at a time to simulate api
+    # One ticket at a time from RAW TEXT (vectorize + predict), like the LLM, which
+    # also receives raw text. Timing predict alone would leave out ~0.3 ms of TF-IDF.
     preds = []
     latencies_ms = []
 
-    for i in range(X_test.shape[0]):
+    for text in test_df["text"]:
         t0 = time.perf_counter()
-        pred = clf.predict(X_test[i])[0]
+        pred = clf.predict(vectorizer.transform([text]))[0]
         latencies_ms.append((time.perf_counter() - t0) * 1000)
         preds.append(pred)
 
