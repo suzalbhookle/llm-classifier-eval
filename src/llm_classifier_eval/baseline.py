@@ -4,8 +4,19 @@ import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import classification_report, precision_recall_fscore_support
+from sklearn.pipeline import Pipeline
 
 from llm_classifier_eval.dataset import CATEGORY_MAP, load_and_split_data
+
+
+def make_pipeline() -> Pipeline:
+    """The baseline model, unfitted. Shared with the hybrid router so both use the same model."""
+    return Pipeline(
+        [
+            ("tfidf", TfidfVectorizer(max_features=5000, stop_words="english", ngram_range=(1, 2))),
+            ("clf", LogisticRegression(max_iter=1000, random_state=42)),
+        ]
+    )
 
 
 def run_baseline(train_df, test_df):
@@ -13,15 +24,10 @@ def run_baseline(train_df, test_df):
 
     print("Training TF-IDF + Logistic Regression baseline...")
 
-    # Convert raw text into numerical vectors
-    vectorizer = TfidfVectorizer(
-        max_features=5000, stop_words="english", ngram_range=(1, 2)
-    )
+    pipe = make_pipeline()
+    vectorizer, clf = pipe.named_steps["tfidf"], pipe.named_steps["clf"]
     X_train = vectorizer.fit_transform(train_df["text"])
     X_test = vectorizer.transform(test_df["text"])
-
-    # Train LogisticRegression
-    clf = LogisticRegression(max_iter=1000, random_state=42)
     clf.fit(X_train, train_df["label"])
 
     # Running prediction one at a time to simulate api

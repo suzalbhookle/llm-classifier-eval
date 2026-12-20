@@ -19,6 +19,9 @@ Strategy = Literal["zero_shot", "few_shot_cot"]
 API_ERROR = "API_ERROR"
 SCHEMA_FAILURE = "SCHEMA_FAILURE"
 
+# Matches the README results; override with EVAL_MODEL
+DEFAULT_MODEL = "meta-llama/llama-3.1-8b-instruct"
+
 # 401 bad key, 403 key/spend limit, 402 still failing after retries: stop the run
 FATAL_STATUS = {401, 402, 403}
 
@@ -102,6 +105,7 @@ def evaluate_llm(
     preds: list[str] = []
     error_details: list[str | None] = []
     latencies_ms: list[float] = []
+    row_latencies_ms: list[float | None] = []  # None for API errors
     api_errors = 0
     schema_failures = 0
     prompt_tokens = 0
@@ -121,6 +125,7 @@ def evaluate_llm(
             api_errors += 1
             preds.append(API_ERROR)
             error_details.append(f"{type(e).__name__}: {e}"[:300])
+            row_latencies_ms.append(None)
             print(f"  [{i}] API error: {type(e).__name__}")
             if getattr(e, "status_code", None) in FATAL_STATUS:
                 # Auth/billing errors will not fix themselves: stop spending requests
@@ -129,11 +134,13 @@ def evaluate_llm(
                 api_errors += remaining
                 preds.extend([API_ERROR] * remaining)
                 error_details.extend(["skipped after fatal API error"] * remaining)
+                row_latencies_ms.extend([None] * remaining)
                 break
             time.sleep(sleep_sec)
             continue
 
         latency = (time.perf_counter() - t0) * 1000
+        row_latencies_ms.append(latency)
         if response.usage:
             prompt_tokens += response.usage.prompt_tokens or 0
             completion_tokens += response.usage.completion_tokens or 0
@@ -190,6 +197,7 @@ def evaluate_llm(
         "completion_tokens": completion_tokens,
         "predictions": preds,
         "error_details": error_details,
+        "row_latencies_ms": row_latencies_ms,
     }
 
 
@@ -198,7 +206,7 @@ def make_client() -> tuple[OpenAI, str]:
     if not api_key:
         print("ERROR: Set OPENAI_API_KEY (see .env.example).")
         sys.exit(1)
-    model_name = os.getenv("EVAL_MODEL", "gpt-4o-mini")
+    model_name = os.getenv("EVAL_MODEL", DEFAULT_MODEL)
     # Let the SDK do no retries of its own so our backoff and error counts are accurate
     client = OpenAI(api_key=api_key, base_url=os.getenv("OPENAI_BASE_URL"), max_retries=0)
     return client, model_name

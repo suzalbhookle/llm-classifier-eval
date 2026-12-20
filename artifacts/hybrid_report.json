@@ -1,0 +1,227 @@
+{
+  "generated_at": "2026-12-20T20:28:08+00:00",
+  "test_per_class": 75,
+  "test_size": 300,
+  "llm_model": "meta-llama/llama-3.3-70b-instruct",
+  "strategy": "few_shot_cot",
+  "max_rate": 0.4,
+  "llm_calls": 129,
+  "llm_api_error_rate": 0.0,
+  "llm_schema_failure_rate": 0.0,
+  "price_in_per_m": 0.59,
+  "price_out_per_m": 0.79,
+  "thresholds": {
+    "0.0": null,
+    "0.05": 0.3208141422876053,
+    "0.1": 0.35439526248568765,
+    "0.15": 0.3835210927339063,
+    "0.2": 0.417711183833203,
+    "0.25": 0.44547947361369,
+    "0.3": 0.4825982690205703,
+    "0.4": 0.5501518148472616
+  },
+  "reference_llm_all": {
+    "model": "LLM (meta-llama/llama-3.3-70b-instruct) - few_shot_cot",
+    "macro_f1": 0.9222398295141787,
+    "macro_f1_ci95": [
+      0.8909307714209593,
+      0.9506300232556125
+    ],
+    "p50_latency_ms": 1181.4679129993237,
+    "p95_latency_ms": 2833.6325584991755
+  },
+  "sweep": [
+    {
+      "target_route_rate": 0.0,
+      "confidence_threshold": null,
+      "actual_route_rate": 0.0,
+      "n_routed": 0,
+      "llm_fallbacks": 0,
+      "macro_f1": 0.8721387094156972,
+      "accuracy": 0.8733333333333333,
+      "macro_f1_ci95": [
+        0.8349585130535185,
+        0.9081360784715252
+      ],
+      "f1_diff_vs_baseline_ci95": [
+        0.0,
+        0.0
+      ],
+      "routed_acc_classifier": null,
+      "routed_acc_llm": null,
+      "p50_latency_ms": 0.4454674999578856,
+      "p95_latency_ms": 0.6975179489927543,
+      "mean_latency_ms": 0.7195636000081626,
+      "prompt_tokens_per_1k": 0.0,
+      "completion_tokens_per_1k": 0.0
+    },
+    {
+      "target_route_rate": 0.05,
+      "confidence_threshold": 0.3208141422876053,
+      "actual_route_rate": 0.04,
+      "n_routed": 12,
+      "llm_fallbacks": 0,
+      "macro_f1": 0.8993195495791719,
+      "accuracy": 0.9,
+      "macro_f1_ci95": [
+        0.8668953413864575,
+        0.9295912116005491
+      ],
+      "f1_diff_vs_baseline_ci95": [
+        0.010170585558060732,
+        0.04769352007019657
+      ],
+      "routed_acc_classifier": 0.3333333333333333,
+      "routed_acc_llm": 1.0,
+      "p50_latency_ms": 0.4507075000219629,
+      "p95_latency_ms": 7.659730849536608,
+      "mean_latency_ms": 58.41337517998909,
+      "prompt_tokens_per_1k": 13808.062015503878,
+      "completion_tokens_per_1k": 1305.7364341085274
+    },
+    {
+      "target_route_rate": 0.1,
+      "confidence_threshold": 0.35439526248568765,
+      "actual_route_rate": 0.08666666666666667,
+      "n_routed": 26,
+      "llm_fallbacks": 0,
+      "macro_f1": 0.9128889465362753,
+      "accuracy": 0.9133333333333333,
+      "macro_f1_ci95": [
+        0.88199826534249,
+        0.9426317808609057
+      ],
+      "f1_diff_vs_baseline_ci95": [
+        0.01718827435394207,
+        0.06851117385471395
+      ],
+      "routed_acc_classifier": 0.5,
+      "routed_acc_llm": 0.9615384615384616,
+      "p50_latency_ms": 0.4575045004457934,
+      "p95_latency_ms": 982.0904277482447,
+      "mean_latency_ms": 128.90250815330242,
+      "prompt_tokens_per_1k": 29917.467700258396,
+      "completion_tokens_per_1k": 2829.0956072351423
+    },
+    {
+      "target_route_rate": 0.15,
+      "confidence_threshold": 0.3835210927339063,
+      "actual_route_rate": 0.13,
+      "n_routed": 39,
+      "llm_fallbacks": 0,
+      "macro_f1": 0.9229603395906986,
+      "accuracy": 0.9233333333333333,
+      "macro_f1_ci95": [
+        0.8929587719104124,
+        0.9502675525471646
+      ],
+      "f1_diff_vs_baseline_ci95": [
+        0.025364788759374094,
+        0.0788498755273003
+      ],
+      "routed_acc_classifier": 0.5128205128205128,
+      "routed_acc_llm": 0.8974358974358975,
+      "p50_latency_ms": 0.4626595000445377,
+      "p95_latency_ms": 1251.9802971478387,
+      "mean_latency_ms": 201.31214697996256,
+      "prompt_tokens_per_1k": 44876.201550387595,
+      "completion_tokens_per_1k": 4243.643410852714
+    },
+    {
+      "target_route_rate": 0.2,
+      "confidence_threshold": 0.417711183833203,
+      "actual_route_rate": 0.20333333333333334,
+      "n_routed": 61,
+      "llm_fallbacks": 0,
+      "macro_f1": 0.9231040209850352,
+      "accuracy": 0.9233333333333333,
+      "macro_f1_ci95": [
+        0.8940013906658574,
+        0.950778876216548
+      ],
+      "f1_diff_vs_baseline_ci95": [
+        0.023078596339290745,
+        0.08047768591686826
+      ],
+      "routed_acc_classifier": 0.6229508196721312,
+      "routed_acc_llm": 0.8688524590163934,
+      "p50_latency_ms": 0.4703029990196228,
+      "p95_latency_ms": 1387.2950589994616,
+      "mean_latency_ms": 282.2287797899905,
+      "prompt_tokens_per_1k": 70190.9819121447,
+      "completion_tokens_per_1k": 6637.49354005168
+    },
+    {
+      "target_route_rate": 0.25,
+      "confidence_threshold": 0.44547947361369,
+      "actual_route_rate": 0.24,
+      "n_routed": 72,
+      "llm_fallbacks": 0,
+      "macro_f1": 0.9298519974177868,
+      "accuracy": 0.93,
+      "macro_f1_ci95": [
+        0.9001709924793128,
+        0.9563047765211093
+      ],
+      "f1_diff_vs_baseline_ci95": [
+        0.02707742718606173,
+        0.0923943276075162
+      ],
+      "routed_acc_classifier": 0.6111111111111112,
+      "routed_acc_llm": 0.8472222222222222,
+      "p50_latency_ms": 0.4770209998241626,
+      "p95_latency_ms": 1418.6489359494783,
+      "mean_latency_ms": 330.4930839399943,
+      "prompt_tokens_per_1k": 82848.37209302325,
+      "completion_tokens_per_1k": 7834.418604651164
+    },
+    {
+      "target_route_rate": 0.3,
+      "confidence_threshold": 0.4825982690205703,
+      "actual_route_rate": 0.3,
+      "n_routed": 90,
+      "llm_fallbacks": 0,
+      "macro_f1": 0.9265681420286684,
+      "accuracy": 0.9266666666666666,
+      "macro_f1_ci95": [
+        0.8954343445727311,
+        0.9549342115730597
+      ],
+      "f1_diff_vs_baseline_ci95": [
+        0.019924841779020562,
+        0.09070404457609335
+      ],
+      "routed_acc_classifier": 0.6333333333333333,
+      "routed_acc_llm": 0.8111111111111111,
+      "p50_latency_ms": 0.5028905006838613,
+      "p95_latency_ms": 1856.4220296994793,
+      "mean_latency_ms": 423.7846135700056,
+      "prompt_tokens_per_1k": 103560.46511627907,
+      "completion_tokens_per_1k": 9793.023255813954
+    },
+    {
+      "target_route_rate": 0.4,
+      "confidence_threshold": 0.5501518148472616,
+      "actual_route_rate": 0.43,
+      "n_routed": 129,
+      "llm_fallbacks": 0,
+      "macro_f1": 0.9401836524824664,
+      "accuracy": 0.94,
+      "macro_f1_ci95": [
+        0.9118099338663446,
+        0.9636904380254451
+      ],
+      "f1_diff_vs_baseline_ci95": [
+        0.03472073880029278,
+        0.10546414640175848
+      ],
+      "routed_acc_classifier": 0.7054263565891473,
+      "routed_acc_llm": 0.8604651162790697,
+      "p50_latency_ms": 0.6423025006370153,
+      "p95_latency_ms": 2409.648465399914,
+      "mean_latency_ms": 625.6553186966509,
+      "prompt_tokens_per_1k": 148436.66666666666,
+      "completion_tokens_per_1k": 14036.666666666668
+    }
+  ]
+}

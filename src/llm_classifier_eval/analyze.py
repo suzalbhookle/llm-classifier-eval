@@ -19,7 +19,7 @@ from sklearn.metrics import f1_score
 
 from llm_classifier_eval.baseline import run_baseline
 from llm_classifier_eval.dataset import CATEGORY_MAP, load_and_split_data
-from llm_classifier_eval.llm_runner import API_ERROR, evaluate_llm, make_client
+from llm_classifier_eval.llm_runner import API_ERROR, DEFAULT_MODEL, evaluate_llm, make_client
 
 ARTIFACTS = Path("artifacts")
 LABELS = list(CATEGORY_MAP.values())
@@ -227,7 +227,7 @@ def write_summary(report: dict, path: Path) -> None:
 
 
 def parse_models(arg: str | None) -> list[str]:
-    raw = arg or os.getenv("EVAL_MODELS") or os.getenv("EVAL_MODEL") or "gpt-4o-mini"
+    raw = arg or os.getenv("EVAL_MODELS") or os.getenv("EVAL_MODEL") or DEFAULT_MODEL
     return [m.strip() for m in raw.split(",") if m.strip()]
 
 
@@ -287,7 +287,7 @@ def main() -> None:
 
     # JSON report without bulky per-row lists
     def slim(r):
-        return {k: v for k, v in r.items() if k not in ("predictions", "error_details")}
+        return {k: v for k, v in r.items() if k not in ("predictions", "error_details", "row_latencies_ms")}
 
     json_report = {
         **report,
