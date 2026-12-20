@@ -1,69 +1,149 @@
 {
-  "generated_at": "2026-12-20T18:49:26+00:00",
-  "test_per_class": 15,
-  "test_size": 60,
+  "generated_at": "2026-12-20T20:11:17+00:00",
+  "test_per_class": 75,
+  "test_size": 300,
   "train_size": 2232,
-  "llm_model": "meta-llama/llama-3.1-8b-instruct",
+  "llm_models": [
+    "meta-llama/llama-3.1-8b-instruct",
+    "meta-llama/llama-3.3-70b-instruct"
+  ],
   "baseline": {
     "model": "TF-IDF + Logistic Regression",
-    "n_total": 60,
-    "n_scored": 60,
-    "macro_f1": 0.8667393333863023,
-    "macro_precision": 0.8714649321266968,
-    "macro_recall": 0.8666666666666667,
-    "p50_latency_ms": 0.19067450011789333,
-    "p95_latency_ms": 1.0256924000941305,
-    "classification_report": "                  precision    recall  f1-score   support\n\nhardware_support       0.76      0.87      0.81        15\n     os_software       0.85      0.73      0.79        15\n      automotive       0.88      0.93      0.90        15\n    medical_info       1.00      0.93      0.97        15\n\n        accuracy                           0.87        60\n       macro avg       0.87      0.87      0.87        60\n    weighted avg       0.87      0.87      0.87        60\n",
+    "n_total": 300,
+    "n_scored": 300,
+    "macro_f1": 0.8721387094156972,
+    "macro_precision": 0.875342345634707,
+    "macro_recall": 0.8733333333333334,
+    "p50_latency_ms": 0.17625650025365758,
+    "p95_latency_ms": 0.22735325028406808,
+    "classification_report": "                  precision    recall  f1-score   support\n\nhardware_support       0.93      0.84      0.88        75\n     os_software       0.87      0.77      0.82        75\n      automotive       0.84      0.93      0.89        75\n    medical_info       0.87      0.95      0.90        75\n\n        accuracy                           0.87       300\n       macro avg       0.88      0.87      0.87       300\n    weighted avg       0.88      0.87      0.87       300\n",
     "macro_f1_ci95": [
-      0.7730039201743362,
-      0.9429522907647907
+      0.8349585130535185,
+      0.9081360784715252
+    ]
+  },
+  "baseline_full_test": {
+    "model": "TF-IDF + Logistic Regression (full test split)",
+    "n_total": 1489,
+    "n_scored": 1489,
+    "macro_f1": 0.8678646317352423,
+    "macro_precision": 0.8697029328441709,
+    "macro_recall": 0.8685576346344173,
+    "p50_latency_ms": 0.12643800073419698,
+    "p95_latency_ms": 0.17964599974220619,
+    "classification_report": "                  precision    recall  f1-score   support\n\nhardware_support       0.86      0.85      0.85       368\n     os_software       0.91      0.80      0.85       376\n      automotive       0.86      0.92      0.89       367\n    medical_info       0.85      0.90      0.88       378\n\n        accuracy                           0.87      1489\n       macro avg       0.87      0.87      0.87      1489\n    weighted avg       0.87      0.87      0.87      1489\n",
+    "macro_f1_ci95": [
+      0.8502873365302326,
+      0.8849195920969652
     ]
   },
   "llm": [
     {
       "model": "LLM (meta-llama/llama-3.1-8b-instruct) - zero_shot",
+      "llm_model": "meta-llama/llama-3.1-8b-instruct",
       "strategy": "zero_shot",
-      "n_total": 60,
-      "n_scored": 60,
-      "macro_f1": 0.790903540903541,
-      "macro_precision": 0.8214285714285714,
-      "macro_recall": 0.7833333333333333,
+      "key": "llama-3.1-8b-instruct:zero_shot",
+      "n_total": 300,
+      "n_scored": 300,
+      "macro_f1": 0.8285547371368267,
+      "macro_precision": 0.8456350122203088,
+      "macro_recall": 0.8233333333333334,
       "api_error_rate": 0.0,
       "schema_failure_rate": 0.0,
-      "p50_latency_ms": 238.39151450010831,
-      "p95_latency_ms": 453.219048449796,
-      "prompt_tokens": 13956,
-      "completion_tokens": 615,
+      "p50_latency_ms": 238.4286875003454,
+      "p95_latency_ms": 359.529385249698,
+      "prompt_tokens": 71572,
+      "completion_tokens": 3093,
       "macro_f1_ci95": [
-        0.6717956416343513,
-        0.8804133383607824
+        0.7866468858172833,
+        0.8674915482591588
+      ],
+      "f1_diff_vs_baseline_ci95": [
+        -0.09248571594654044,
+        0.005042350865830258
       ]
     },
     {
       "model": "LLM (meta-llama/llama-3.1-8b-instruct) - few_shot_cot",
+      "llm_model": "meta-llama/llama-3.1-8b-instruct",
       "strategy": "few_shot_cot",
-      "n_total": 60,
-      "n_scored": 60,
-      "macro_f1": 0.8228783718801868,
-      "macro_precision": 0.8615894974590628,
-      "macro_recall": 0.8166666666666667,
+      "key": "llama-3.1-8b-instruct:few_shot_cot",
+      "n_total": 300,
+      "n_scored": 300,
+      "macro_f1": 0.8606950078938108,
+      "macro_precision": 0.8754267137022664,
+      "macro_recall": 0.8566666666666667,
       "api_error_rate": 0.0,
       "schema_failure_rate": 0.0,
-      "p50_latency_ms": 263.7276025000119,
-      "p95_latency_ms": 351.2786762498535,
-      "prompt_tokens": 23676,
-      "completion_tokens": 1682,
+      "p50_latency_ms": 273.2681954998952,
+      "p95_latency_ms": 383.9603903499665,
+      "prompt_tokens": 120172,
+      "completion_tokens": 8493,
       "macro_f1_ci95": [
-        0.7050623443150077,
-        0.9071531593406593
+        0.8201088435486019,
+        0.8939905863853047
+      ],
+      "f1_diff_vs_baseline_ci95": [
+        -0.06179924442225092,
+        0.03150541274525173
+      ]
+    },
+    {
+      "model": "LLM (meta-llama/llama-3.3-70b-instruct) - zero_shot",
+      "llm_model": "meta-llama/llama-3.3-70b-instruct",
+      "strategy": "zero_shot",
+      "key": "llama-3.3-70b-instruct:zero_shot",
+      "n_total": 300,
+      "n_scored": 300,
+      "macro_f1": 0.8638354961694349,
+      "macro_precision": 0.8755486173059768,
+      "macro_recall": 0.8633333333333333,
+      "api_error_rate": 0.0,
+      "schema_failure_rate": 0.0,
+      "p50_latency_ms": 772.7678854994338,
+      "p95_latency_ms": 3554.3386870505856,
+      "prompt_tokens": 66672,
+      "completion_tokens": 2495,
+      "macro_f1_ci95": [
+        0.8259013456146793,
+        0.8992657470802969
+      ],
+      "f1_diff_vs_baseline_ci95": [
+        -0.05142665414405784,
+        0.03451937547674043
+      ]
+    },
+    {
+      "model": "LLM (meta-llama/llama-3.3-70b-instruct) - few_shot_cot",
+      "llm_model": "meta-llama/llama-3.3-70b-instruct",
+      "strategy": "few_shot_cot",
+      "key": "llama-3.3-70b-instruct:few_shot_cot",
+      "n_total": 300,
+      "n_scored": 300,
+      "macro_f1": 0.9222398295141787,
+      "macro_precision": 0.9268612556656035,
+      "macro_recall": 0.9199999999999999,
+      "api_error_rate": 0.0,
+      "schema_failure_rate": 0.0033333333333333335,
+      "p50_latency_ms": 1181.4679129993237,
+      "p95_latency_ms": 2833.6325584991755,
+      "prompt_tokens": 115252,
+      "completion_tokens": 9816,
+      "macro_f1_ci95": [
+        0.8909307714209593,
+        0.9506300232556125
+      ],
+      "f1_diff_vs_baseline_ci95": [
+        0.010948646784777213,
+        0.086686034218105
       ]
     }
   ],
   "recommendation": [
-    "- Best LLM setup: **LLM (meta-llama/llama-3.1-8b-instruct) - few_shot_cot** (macro F1 0.823) vs baseline 0.867 (gap -0.044).",
-    "- Latency: the LLM's p50 is about **1,383x** the baseline's (264 ms vs 0.19 ms).",
-    "- LLM reliability: 0.0% API errors, 0.0% schema failures.",
+    "- Best LLM setup: **LLM (meta-llama/llama-3.3-70b-instruct) - few_shot_cot** (macro F1 0.922) vs baseline 0.872 (gap +0.050, paired 95% CI [+0.011, +0.087]).",
+    "- Latency: the LLM's p50 is about **6,703x** the baseline's (1181 ms vs 0.18 ms).",
+    "- LLM reliability: 0.0% API errors, 0.3% schema failures.",
     "",
-    "**Verdict: train the classifier.** The accuracy difference is within noise (the 95% CIs overlap), so the trained model wins on latency, cost and determinism. Prefer an LLM only when labeled training data is unavailable or the label set changes often."
+    "**Verdict: it depends on your latency and cost budget.** The LLM is significantly more accurate (+0.050 F1; the paired 95% CI excludes zero), but about 6,703x slower and paid per request. Use it where accuracy matters more than speed and cost (low volume, high cost of misrouting). Train the classifier for high-volume or real-time routing."
   ]
 }
