@@ -35,25 +35,37 @@ it is strong. The classifier answers every ticket. Only tickets it is unsure abo
 max class probability) go to the 70B. Confidence thresholds come from the **training set**,
 so nothing is tuned on the test data.
 
-| System | Macro F1 | Answered locally in < 1 ms | Mean latency | Cost / 1k tickets* |
-|---|---|---|---|---|
-| Classifier alone | 0.872 | 100% | 0.7 ms | $0 |
-| 70B few-shot on every ticket | 0.922 | 0% | 1,181 ms (p50) | $0.253 |
-| **Hybrid, 13% routed to the 70B** | **0.923** | **87%** | **201 ms** | **$0.030** |
-| Hybrid, 43% routed to the 70B | 0.940 | 57% | 626 ms | $0.099 |
+![Macro F1 vs LLM cost and p95 latency for the hybrid router](artifacts/hybrid_tradeoff.png)
 
-**87% of tickets are answered in about 0.5 ms, accuracy matches the 70B-on-everything,
-and it costs about 1/8 as much.** Routing more tickets keeps improving accuracy: at 43%
-the hybrid scores *above* the 70B alone. On those tickets the classifier keeps the cases it
-gets right, and the LLM fixes the ones it doesn't.
+The routing rate is a budget knob, so the result is the whole curve, not a single row. I
+didn't fix a routing rate before running the sweep, so no row is presented as "the" answer.
+
+| System | Macro F1 | ΔF1 vs 70B on every ticket (paired 95% CI) | p50 latency | p95 latency | Cost / 1k tickets* |
+|---|---|---|---|---|---|
+| Classifier alone | 0.872 | −0.050 [−0.087, −0.011] | 0.45 ms | 0.7 ms | $0 |
+| 70B few-shot on every ticket | 0.922 | n/a | 1,181 ms | 2,834 ms | $0.253 |
+| Hybrid, 9–43% routed to the 70B | 0.913–0.937 | every CI includes 0 | **< 1 ms** | 1.3–2.4 s | $0.020–0.098 |
+
+- **From about 9% routed upward, the hybrid's accuracy is statistically indistinguishable
+  from the 70B on every ticket,** at 8–39% of the cost. Its point estimates go slightly
+  above the 70B at the highest routing rates (+0.015 at 43%), but that is **not**
+  significant: [−0.004, +0.034].
+- **The median ticket never touches the network.** p50 latency stays under 1 ms at every
+  rate, because more than half of tickets are answered locally.
+- **Tail latency is still bound by the LLM.** Once more than about 5% of tickets are routed,
+  the p95 ticket is an LLM call: 1.3–2.4 s, which is below the 70B-everywhere's 2.8 s but
+  nowhere near the classifier's 0.7 ms. If you have a strict p95 target, keep routing at
+  or below about 5%. That still adds +0.027 F1 over the classifier alone, and the gain is
+  significant.
 
 **Verdict:**
-- For high-volume or real-time routing, **train the classifier.** It is nearly as accurate,
-  thousands of times faster and free to run.
-- When accuracy matters, **use the hybrid router** and choose the routing rate to fit your
-  latency and cost budget.
-- A large LLM on every ticket is dominated by the hybrid. Small LLMs are not worth it for
-  this task: the trained model matches or beats them on every axis.
+- For high-volume or real-time routing, **train the classifier.**
+- When accuracy matters, **use the hybrid router** and choose the routing rate from your
+  cost and p95 budget.
+- In this experiment, sending every ticket to the 70B bought no measurable accuracy over a
+  hybrid routing 9% or more, at 2.6–13× the cost.
+- Small LLMs are not worth it for this task: the trained model matches or beats them on
+  every axis.
 
 Sources: [`artifacts/eval_summary.md`](artifacts/eval_summary.md) and
 [`artifacts/hybrid_summary.md`](artifacts/hybrid_summary.md), plus their `.json` reports.
@@ -214,33 +226,43 @@ and significant at scale, where the trained model costs nothing per prediction.
 ### 5. Hybrid router
 
 Full sweep from [`artifacts/hybrid_summary.md`](artifacts/hybrid_summary.md): Llama 3.3 70B
-few-shot CoT on the routed tickets, 300 test tickets.
+few-shot CoT on the routed tickets, 300 test tickets. n is the number of routed tickets.
 
-| Routing rate (target → actual) | Macro F1 | ΔF1 vs classifier (paired 95% CI) | Classifier acc. on routed | Hybrid acc. on routed | p50 | p95 | Mean | Cost / 1k |
-|---|---|---|---|---|---|---|---|---|
-| 0% (classifier alone) | 0.872 | n/a | n/a | n/a | 0.45 ms | 0.70 ms | 0.72 ms | $0 |
-| 5% → 4.0% | 0.899 | +0.027 [+0.010, +0.048] | 33.3% | 100.0% | 0.45 ms | 8 ms | 58 ms | $0.009 |
-| 10% → 8.7% | 0.913 | +0.041 [+0.017, +0.069] | 50.0% | 96.2% | 0.46 ms | 982 ms | 129 ms | $0.020 |
-| 15% → 13.0% | 0.923 | +0.051 [+0.025, +0.079] | 51.3% | 89.7% | 0.46 ms | 1,252 ms | 201 ms | $0.030 |
-| 20% → 20.3% | 0.923 | +0.051 [+0.023, +0.080] | 62.3% | 86.9% | 0.47 ms | 1,387 ms | 282 ms | $0.047 |
-| 25% → 24.0% | 0.930 | +0.058 [+0.027, +0.092] | 61.1% | 84.7% | 0.48 ms | 1,419 ms | 330 ms | $0.055 |
-| 30% → 30.0% | 0.927 | +0.054 [+0.020, +0.091] | 63.3% | 81.1% | 0.50 ms | 1,856 ms | 424 ms | $0.069 |
-| 40% → 43.0% | 0.940 | +0.068 [+0.035, +0.105] | 70.5% | 86.0% | 0.64 ms | 2,410 ms | 626 ms | $0.099 |
+| Routing rate (target → actual) | Macro F1 | ΔF1 vs classifier (paired 95% CI) | ΔF1 vs 70B on every ticket (paired 95% CI) | Classifier acc. on routed | Hybrid acc. on routed | p50 | p95 | Mean | Cost / 1k |
+|---|---|---|---|---|---|---|---|---|---|
+| 0% (classifier alone) | 0.872 | n/a | −0.050 [−0.087, −0.011] | n/a | n/a | 0.45 ms | 0.7 ms | 0.7 ms | $0 |
+| 5% → 4.0% | 0.899 | +0.027 [+0.010, +0.048] | −0.023 [−0.058, +0.013] | 33.3% (n=12) | 100.0% (n=12) | 0.46 ms | 7.4 ms | 94 ms | $0.009 |
+| 10% → 8.7% | 0.913 | +0.041 [+0.017, +0.069] | −0.009 [−0.040, +0.023] | 50.0% (n=26) | 96.2% (n=26) | 0.47 ms | 1,321 ms | 169 ms | $0.020 |
+| 15% → 13.0% | 0.923 | +0.051 [+0.025, +0.079] | +0.001 [−0.028, +0.031] | 51.3% (n=39) | 89.7% (n=39) | 0.47 ms | 1,685 ms | 232 ms | $0.030 |
+| 20% → 20.3% | 0.920 | +0.048 [+0.021, +0.076] | −0.003 [−0.031, +0.026] | 62.3% (n=61) | 85.2% (n=61) | 0.48 ms | 1,751 ms | 387 ms | $0.047 |
+| 25% → 24.0% | 0.926 | +0.054 [+0.024, +0.086] | +0.004 [−0.021, +0.032] | 61.1% (n=72) | 83.3% (n=72) | 0.49 ms | 2,109 ms | 458 ms | $0.055 |
+| 30% → 30.0% | 0.923 | +0.051 [+0.018, +0.086] | +0.001 [−0.023, +0.025] | 63.3% (n=90) | 80.0% (n=90) | 0.50 ms | 2,269 ms | 569 ms | $0.069 |
+| 40% → 43.0% | 0.937 | +0.065 [+0.031, +0.101] | +0.015 [−0.004, +0.034] | 70.5% (n=129) | 85.3% (n=129) | 0.66 ms | 2,445 ms | 795 ms | $0.098 |
 
-- **Confidence is a good routing signal.** On the least-confident 4% of tickets the
-  classifier is right only 33% of the time, while the LLM gets all of them right. As the
-  routing rate grows, the routed tickets get easier for the classifier (70% at 43% routed),
-  so each extra percent routed buys less.
-- **Every routing rate is a significant improvement** over the classifier alone: every
-  paired CI excludes zero.
-- **The median ticket never waits for the network.** p50 latency stays under 1 ms at every
-  rate. p95 jumps to about a second once more than 5% of tickets are routed. If you need a
-  strict p95, keep routing below that level.
-- **Diminishing returns.** Most of the gain arrives by about 13% routed. Beyond that, the
-  extra accuracy costs about 3× more money and latency.
-- Classifier latency here (about 0.45 ms) includes turning text into TF-IDF features, as a
-  real router must. The 0.18 ms in the tables above measures prediction on already
-  vectorized text.
+For comparison, the 70B on every ticket: macro F1 0.922 [0.891, 0.951], p50 1,181 ms,
+p95 2,834 ms, $0.253 per 1,000 tickets.
+
+- **Confidence is a good routing signal, but read small n carefully.** On the routed tickets
+  at the lowest rate the classifier is right only 33% of the time and the LLM gets all of
+  them right. That's only **12 tickets**, though, so treat it as a strong signal rather than
+  a precise rate. As routing grows, the routed tickets get easier for the classifier (70.5%
+  correct at n=129), so each extra percent routed buys less.
+- **Every routing rate is a significant improvement over the classifier alone,** since every
+  paired CI excludes zero. **No routing rate is significantly different from the 70B on
+  every ticket** from 8.7% routed upward.
+- **The comparison with the 70B on every ticket spans two LLM runs.** The router's LLM
+  answers and the 70B-everywhere answers came from separate calls to the same model, so
+  part of any difference is run-to-run LLM variation. The paired test compares the systems
+  as they actually ran. As an example of that variation, an earlier run of this sweep scored
+  0.940 at 43% routed, against 0.937 here.
+- **Why classifier latency differs between reports.** Measured on the same 300 tickets:
+  - TF-IDF vectorization of the raw text: **0.31 ms**
+  - `predict` on already vectorized text: 0.18 ms, the figure in the main report
+  - `predict_proba` on already vectorized text: 0.13 ms
+
+  The router has to start from raw text, so its 0.45 ms is vectorization plus
+  `predict_proba`. The main report's 0.18 ms leaves vectorization out. It's not
+  `predict_proba` overhead: that's slightly *faster* than `predict` here.
 
 ### When an LLM is the right choice
 
@@ -259,9 +281,8 @@ few-shot CoT on the routed tickets, 300 test tickets.
   this, pin a provider.
 - **Two open models only.** Frontier models (GPT-4-class, Claude) may widen the LLM's lead
   at a higher cost. A fine-tuned small model is another obvious next comparison.
-- **Hybrid vs 70B-everywhere is not significance-tested.** The router's LLM answers come
-  from a separate run, so there is no paired test against the 70B-on-every-ticket result.
-  The two are close at 13% routed, and the hybrid is ahead at 43%.
+- **The hybrid vs 70B-everywhere comparison crosses two LLM runs.** The paired test includes
+  run-to-run LLM variation as well as the difference between the systems (see section 5).
 - **Routing rates come out lower than targeted at low rates** (5% → 4.0%, 15% → 13.0%). The
   final classifier is trained on all the training data, so it is slightly more confident
   than the cross-validation models that set the thresholds. The table reports actual rates.
@@ -281,13 +302,14 @@ cp .env.example .env    # then fill in OPENAI_API_KEY, OPENAI_BASE_URL, EVAL_MOD
 
 | Command | What it does |
 |---|---|
-| `uv run pytest` | Runs the test suite (41 tests, no network) |
+| `uv run pytest` | Runs the test suite (42 tests, no network) |
 | `uv run python -m llm_classifier_eval.dataset` | Checks that the data loads and splits correctly |
 | `uv run python -m llm_classifier_eval.baseline` | Trains and scores the classical baseline only |
 | `uv run --env-file .env python -m llm_classifier_eval.analyze --test-per-class 3 --out-dir /tmp/smoke` | **Smoke test** (12 tickets): run this first to check the key and prompts without touching `artifacts/` |
 | `uv run --env-file .env python -m llm_classifier_eval.analyze --test-per-class 75 --models meta-llama/llama-3.1-8b-instruct,meta-llama/llama-3.3-70b-instruct` | Reproduces the committed results |
 | `uv run python -m llm_classifier_eval.analyze --skip-llm` | Baseline-only report, no API calls |
 | `uv run --env-file .env python -m llm_classifier_eval.hybrid --test-per-class 75 --price-in 0.59 --price-out 0.79` | Hybrid router sweep (calls the LLM only for the 40% routing set; about 130 calls) |
+| `uv run python -m llm_classifier_eval.hybrid --rescore --price-in 0.59 --price-out 0.79` | Re-scores the saved hybrid predictions and redraws the chart, with no API calls |
 
 `analyze.py` options:
 - `--test-per-class N` (default 15).
@@ -333,6 +355,8 @@ Every API call is faked, so the suite is free and runs offline.
 | [`artifacts/misclassifications.csv`](artifacts/misclassifications.csv) | Each ticket that any system got wrong, with each system's prediction and any error detail |
 | [`artifacts/hybrid_summary.md`](artifacts/hybrid_summary.md) | Hybrid router sweep: F1, paired deltas, accuracy on routed tickets, latency and cost for each routing rate |
 | [`artifacts/hybrid_report.json`](artifacts/hybrid_report.json) | The same sweep plus thresholds, in machine-readable form |
+| [`artifacts/hybrid_tradeoff.png`](artifacts/hybrid_tradeoff.png) | Chart: macro F1 against LLM cost and against p95 latency |
+| [`artifacts/hybrid_predictions.csv`](artifacts/hybrid_predictions.csv) | Each ticket's classifier answer, confidence and latency, plus the LLM answer if it was routed. Lets `--rescore` rebuild every hybrid artifact without API calls. |
 
 The committed artifacts come from full runs on 2026-12-20 with `test_per_class=75`:
 `analyze.py` with both models, and `hybrid.py` with the 70B. Running `analyze.py` with the default `--out-dir` again overwrites them.

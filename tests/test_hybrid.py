@@ -45,3 +45,18 @@ def test_zero_rate_is_classifier_alone():
     r = score_rate(0.0, -np.inf, y, base, np.full(2, 0.2), np.array([0.9, 0.1]), llm, (0, 0))
     assert r["n_routed"] == 0 and r["accuracy"] == 0.5
     assert r["routed_acc_llm"] is None
+
+
+def test_paired_diff_vs_llm_on_every_ticket():
+    y = np.array(["automotive", "medical_info", "os_software", "hardware_support"] * 5)
+    base = list(y)
+    base[1] = "automotive"  # classifier misses one ticket, with low confidence
+    conf = np.full(20, 0.9)
+    conf[1] = 0.3
+    llm = {"preds": [None] * 20, "latency": [None] * 20}
+    llm["preds"][1], llm["latency"][1] = "medical_info", 900.0
+    ref = list(y)  # the LLM on every ticket got everything right
+    r = score_rate(0.1, 0.5, y, base, np.full(20, 0.2), conf, llm, (0, 0), ref_preds=ref)
+    assert r["accuracy"] == 1.0
+    assert r["f1_diff_vs_llm_all_ci95"] == (0.0, 0.0)  # identical predictions -> no difference
+    assert score_rate(0.1, 0.5, y, base, np.full(20, 0.2), conf, llm, (0, 0))["f1_diff_vs_llm_all_ci95"] is None
