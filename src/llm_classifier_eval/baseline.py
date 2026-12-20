@@ -42,11 +42,14 @@ def run_baseline(train_df, test_df):
 
     results = {
         "model": "TF-IDF + Logistic Regression",
-        "macro_f1": f1,
-        "macro_precision": precision,
-        "macro_recall": recall,
-        "p50_latency_ms": np.percentile(latencies_ms, 50),
-        "p95_latency_ms": np.percentile(latencies_ms, 95),
+        "n_total": len(test_df),
+        "n_scored": len(test_df),
+        "macro_f1": float(f1),
+        "macro_precision": float(precision),
+        "macro_recall": float(recall),
+        "p50_latency_ms": float(np.percentile(latencies_ms, 50)),
+        "p95_latency_ms": float(np.percentile(latencies_ms, 95)),
+        "predictions": [str(p) for p in preds],
         "classification_report": classification_report(
             test_df["label"], preds, labels=labels
         ),
