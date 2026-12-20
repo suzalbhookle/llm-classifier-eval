@@ -1,0 +1,69 @@
+{
+  "generated_at": "2026-12-20T18:49:26+00:00",
+  "test_per_class": 15,
+  "test_size": 60,
+  "train_size": 2232,
+  "llm_model": "meta-llama/llama-3.1-8b-instruct",
+  "baseline": {
+    "model": "TF-IDF + Logistic Regression",
+    "n_total": 60,
+    "n_scored": 60,
+    "macro_f1": 0.8667393333863023,
+    "macro_precision": 0.8714649321266968,
+    "macro_recall": 0.8666666666666667,
+    "p50_latency_ms": 0.19067450011789333,
+    "p95_latency_ms": 1.0256924000941305,
+    "classification_report": "                  precision    recall  f1-score   support\n\nhardware_support       0.76      0.87      0.81        15\n     os_software       0.85      0.73      0.79        15\n      automotive       0.88      0.93      0.90        15\n    medical_info       1.00      0.93      0.97        15\n\n        accuracy                           0.87        60\n       macro avg       0.87      0.87      0.87        60\n    weighted avg       0.87      0.87      0.87        60\n",
+    "macro_f1_ci95": [
+      0.7730039201743362,
+      0.9429522907647907
+    ]
+  },
+  "llm": [
+    {
+      "model": "LLM (meta-llama/llama-3.1-8b-instruct) - zero_shot",
+      "strategy": "zero_shot",
+      "n_total": 60,
+      "n_scored": 60,
+      "macro_f1": 0.790903540903541,
+      "macro_precision": 0.8214285714285714,
+      "macro_recall": 0.7833333333333333,
+      "api_error_rate": 0.0,
+      "schema_failure_rate": 0.0,
+      "p50_latency_ms": 238.39151450010831,
+      "p95_latency_ms": 453.219048449796,
+      "prompt_tokens": 13956,
+      "completion_tokens": 615,
+      "macro_f1_ci95": [
+        0.6717956416343513,
+        0.8804133383607824
+      ]
+    },
+    {
+      "model": "LLM (meta-llama/llama-3.1-8b-instruct) - few_shot_cot",
+      "strategy": "few_shot_cot",
+      "n_total": 60,
+      "n_scored": 60,
+      "macro_f1": 0.8228783718801868,
+      "macro_precision": 0.8615894974590628,
+      "macro_recall": 0.8166666666666667,
+      "api_error_rate": 0.0,
+      "schema_failure_rate": 0.0,
+      "p50_latency_ms": 263.7276025000119,
+      "p95_latency_ms": 351.2786762498535,
+      "prompt_tokens": 23676,
+      "completion_tokens": 1682,
+      "macro_f1_ci95": [
+        0.7050623443150077,
+        0.9071531593406593
+      ]
+    }
+  ],
+  "recommendation": [
+    "- Best LLM setup: **LLM (meta-llama/llama-3.1-8b-instruct) - few_shot_cot** (macro F1 0.823) vs baseline 0.867 (gap -0.044).",
+    "- Latency: the LLM's p50 is about **1,383x** the baseline's (264 ms vs 0.19 ms).",
+    "- LLM reliability: 0.0% API errors, 0.0% schema failures.",
+    "",
+    "**Verdict: train the classifier.** The accuracy difference is within noise (the 95% CIs overlap), so the trained model wins on latency, cost and determinism. Prefer an LLM only when labeled training data is unavailable or the label set changes often."
+  ]
+}
