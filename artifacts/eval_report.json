@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-20T20:11:17+00:00",
+  "generated_at": "2026-12-21T07:52:46+00:00",
   "test_per_class": 75,
   "test_size": 300,
   "train_size": 2232,
@@ -7,6 +7,7 @@
     "meta-llama/llama-3.1-8b-instruct",
     "meta-llama/llama-3.3-70b-instruct"
   ],
+  "llm_generated_at": "2026-12-20T20:11:17+00:00",
   "baseline": {
     "model": "TF-IDF + Logistic Regression",
     "n_total": 300,
@@ -14,8 +15,8 @@
     "macro_f1": 0.8721387094156972,
     "macro_precision": 0.875342345634707,
     "macro_recall": 0.8733333333333334,
-    "p50_latency_ms": 0.17625650025365758,
-    "p95_latency_ms": 0.22735325028406808,
+    "p50_latency_ms": 0.4327755000304023,
+    "p95_latency_ms": 0.5133230500177888,
     "classification_report": "                  precision    recall  f1-score   support\n\nhardware_support       0.93      0.84      0.88        75\n     os_software       0.87      0.77      0.82        75\n      automotive       0.84      0.93      0.89        75\n    medical_info       0.87      0.95      0.90        75\n\n        accuracy                           0.87       300\n       macro avg       0.88      0.87      0.87       300\n    weighted avg       0.88      0.87      0.87       300\n",
     "macro_f1_ci95": [
       0.8349585130535185,
@@ -29,8 +30,8 @@
     "macro_f1": 0.8678646317352423,
     "macro_precision": 0.8697029328441709,
     "macro_recall": 0.8685576346344173,
-    "p50_latency_ms": 0.12643800073419698,
-    "p95_latency_ms": 0.17964599974220619,
+    "p50_latency_ms": 0.4420020004545222,
+    "p95_latency_ms": 0.5360351999115663,
     "classification_report": "                  precision    recall  f1-score   support\n\nhardware_support       0.86      0.85      0.85       368\n     os_software       0.91      0.80      0.85       376\n      automotive       0.86      0.92      0.89       367\n    medical_info       0.85      0.90      0.88       378\n\n        accuracy                           0.87      1489\n       macro avg       0.87      0.87      0.87      1489\n    weighted avg       0.87      0.87      0.87      1489\n",
     "macro_f1_ci95": [
       0.8502873365302326,
@@ -141,9 +142,9 @@
   ],
   "recommendation": [
     "- Best LLM setup: **LLM (meta-llama/llama-3.3-70b-instruct) - few_shot_cot** (macro F1 0.922) vs baseline 0.872 (gap +0.050, paired 95% CI [+0.011, +0.087]).",
-    "- Latency: the LLM's p50 is about **6,703x** the baseline's (1181 ms vs 0.18 ms).",
+    "- Latency: the LLM's p50 is about **2,730x** the baseline's (1181 ms vs 0.43 ms).",
     "- LLM reliability: 0.0% API errors, 0.3% schema failures.",
     "",
-    "**Verdict: it depends on your latency and cost budget.** The LLM is significantly more accurate (+0.050 F1; the paired 95% CI excludes zero), but about 6,703x slower and paid per request. Use it where accuracy matters more than speed and cost (low volume, high cost of misrouting). Train the classifier for high-volume or real-time routing."
+    "**Verdict: it depends on your latency and cost budget.** The LLM is significantly more accurate (+0.050 F1; the paired 95% CI excludes zero), but about 2,730x slower and paid per request. Use it where accuracy matters more than speed and cost (low volume, high cost of misrouting). Train the classifier for high-volume or real-time routing."
   ]
 }

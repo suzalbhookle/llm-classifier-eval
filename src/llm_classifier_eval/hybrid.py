@@ -29,6 +29,7 @@ from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from llm_classifier_eval.analyze import (
     LABELS,
     bootstrap_f1_ci,
+    load_saved_llm_results,
     paired_bootstrap_f1_diff_ci,
 )
 from llm_classifier_eval.baseline import make_pipeline
@@ -124,30 +125,14 @@ def score_rate(rate, thr, y_true, base_preds, base_lat, conf, llm, per_call_toke
 
 def load_reference(model: str, test_df: pd.DataFrame, price_in, price_out) -> dict | None:
     """The LLM-on-every-ticket result from analyze.py, with per-ticket predictions.
-
-    analyze.py stores only the tickets some system got wrong, so every ticket missing from
-    misclassifications.csv was answered correctly by every system, including this LLM.
-    Returns None unless the run used the same test set (checked ticket by ticket).
-    """
-    rep_path, mis_path = Path("artifacts/eval_report.json"), Path("artifacts/misclassifications.csv")
-    if not (rep_path.exists() and mis_path.exists()):
+    Returns None unless analyze.py ran this model on exactly the same test set."""
+    try:
+        runs, _ = load_saved_llm_results(Path("artifacts"), test_df)
+    except ValueError:
         return None
-    report = json.loads(rep_path.read_text())
-    if report.get("test_size") != len(test_df):
-        return None
-    run = next(
-        (r for r in report.get("llm", []) if r.get("llm_model") == model and r.get("strategy") == "few_shot_cot"),
-        None,
-    )
+    run = next((r for r in runs if r.get("llm_model") == model and r.get("strategy") == "few_shot_cot"), None)
     if run is None:
         return None
-    mis = pd.read_csv(mis_path, index_col="test_idx")
-    col = f"{run['key']}_pred"
-    if col not in mis.columns or not (mis["text"] == test_df["text"].loc[mis.index]).all():
-        return None
-    preds = test_df["label"].astype(str).tolist()
-    for i, p in mis[col].items():
-        preds[i] = p
     n = run["n_total"]
     return {
         "model": run["model"],
@@ -158,7 +143,7 @@ def load_reference(model: str, test_df: pd.DataFrame, price_in, price_out) -> di
         "cost_per_1k": cost_per_1k(
             run["prompt_tokens"] / n * 1000, run["completion_tokens"] / n * 1000, price_in, price_out
         ),
-        "predictions": preds,
+        "predictions": run["predictions"],
     }
 
 

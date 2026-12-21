@@ -93,3 +93,68 @@ def test_parse_models(monkeypatch):
     monkeypatch.setenv("EVAL_MODELS", "a/b, c/d ,")
     assert parse_models(None) == ["a/b", "c/d"]
     assert parse_models("x") == ["x"]
+
+
+# --- --baseline-only: rebuilding saved LLM runs -----------------------------------------
+
+import json  # noqa: E402
+
+import pandas as pd  # noqa: E402
+import pytest  # noqa: E402
+from sklearn.metrics import f1_score  # noqa: E402
+
+from llm_classifier_eval.analyze import load_saved_llm_results  # noqa: E402
+
+
+def _save_run(tmp_path, test_df, llm_preds, errors=None, f1=None):
+    """Write eval_report.json + misclassifications.csv the way analyze.py does."""
+    key = "m:few_shot_cot"
+    if f1 is None:
+        f1 = f1_score(test_df["label"], llm_preds, labels=LABELS[:4], average="macro", zero_division=0)
+    report = {
+        "generated_at": "2026-01-01T00:00:00+00:00",
+        "test_per_class": 1,
+        "test_size": len(test_df),
+        "llm_models": ["m"],
+        "llm": [{"model": "LLM (m) - few_shot_cot", "llm_model": "m", "strategy": "few_shot_cot",
+                 "key": key, "macro_f1": f1, "api_error_rate": 0.0, "n_total": len(test_df)}],
+    }
+    (tmp_path / "eval_report.json").write_text(json.dumps(report))
+    mis = test_df[["text", "label"]].copy()
+    mis["baseline_pred"] = test_df["label"]
+    mis[f"{key}_pred"] = llm_preds
+    mis[f"{key}_error"] = errors or [None] * len(test_df)
+    wrong = mis[["baseline_pred", f"{key}_pred"]].ne(mis["label"], axis=0).any(axis=1)
+    mis[wrong].to_csv(tmp_path / "misclassifications.csv", index_label="test_idx")
+
+
+def test_rebuilds_predictions_exactly(tmp_path, test_df):
+    llm = ["hardware_support", "hardware_support", "automotive", "medical_info"]  # 1 wrong
+    _save_run(tmp_path, test_df, llm, errors=[None, "boom", None, None])
+    runs, saved = load_saved_llm_results(tmp_path, test_df)
+    assert runs[0]["predictions"] == llm  # unlisted tickets are rebuilt as correct
+    assert runs[0]["error_details"] == [None, "boom", None, None]
+    assert saved["generated_at"].startswith("2026-01-01")
+
+
+def test_rejects_a_different_test_set(tmp_path, test_df):
+    _save_run(tmp_path, test_df, test_df["label"].tolist())
+    other = test_df.copy()
+    with pytest.raises(ValueError, match="test tickets"):
+        load_saved_llm_results(tmp_path, other.iloc[:3])
+    llm = ["os_software"] + test_df["label"].tolist()[1:]
+    _save_run(tmp_path, test_df, llm)
+    other.loc[0, "text"] = "a different ticket"
+    with pytest.raises(ValueError, match="does not match"):
+        load_saved_llm_results(tmp_path, other)
+
+
+def test_rejects_rebuild_that_does_not_reproduce_saved_f1(tmp_path, test_df):
+    _save_run(tmp_path, test_df, test_df["label"].tolist(), f1=0.5)  # report and CSV disagree
+    with pytest.raises(ValueError, match="saved 0.5"):
+        load_saved_llm_results(tmp_path, test_df)
+
+
+def test_missing_files(tmp_path, test_df):
+    with pytest.raises(ValueError, match="previous full run"):
+        load_saved_llm_results(tmp_path, test_df)

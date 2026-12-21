@@ -8,6 +8,8 @@ from sklearn.pipeline import Pipeline
 
 from llm_classifier_eval.dataset import CATEGORY_MAP, load_and_split_data
 
+TIMING_PASSES = 3
+
 
 def make_pipeline() -> Pipeline:
     """The baseline model, unfitted. Shared with the hybrid router so both use the same model."""
@@ -31,14 +33,25 @@ def run_baseline(train_df, test_df):
 
     # One ticket at a time from RAW TEXT (vectorize + predict), like the LLM, which
     # also receives raw text. Timing predict alone would leave out ~0.3 ms of TF-IDF.
-    preds = []
-    latencies_ms = []
+    def classify(text):
+        return clf.predict(vectorizer.transform([text]))[0]
 
-    for text in test_df["text"]:
-        t0 = time.perf_counter()
-        pred = clf.predict(vectorizer.transform([text]))[0]
-        latencies_ms.append((time.perf_counter() - t0) * 1000)
-        preds.append(pred)
+    # Untimed warm-up: the first calls in a fresh process run cold (caches, lazy init)
+    for text in test_df["text"].iloc[:50]:
+        classify(text)
+
+    # Sub-millisecond timings pick up noise from other processes, so time every ticket
+    # TIMING_PASSES times and keep its median before taking p50/p95
+    preds = [classify(text) for text in test_df["text"]]
+    passes = []
+    for _ in range(TIMING_PASSES):
+        lat = []
+        for text in test_df["text"]:
+            t0 = time.perf_counter()
+            classify(text)
+            lat.append((time.perf_counter() - t0) * 1000)
+        passes.append(lat)
+    latencies_ms = np.median(np.array(passes), axis=0)
 
     # Calculate macro metrics
     labels = list(CATEGORY_MAP.values())

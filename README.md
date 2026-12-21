@@ -12,7 +12,7 @@ endpoint: OpenRouter, Groq, Ollama, OpenAI and others.
 
 | System | Macro F1 | ΔF1 vs baseline (paired 95% CI) | p50 latency (from raw text) | Cost / 1k tickets* |
 |---|---|---|---|---|
-| **TF-IDF + Logistic Regression** | 0.872 | n/a | **0.45 ms** | **$0** |
+| **TF-IDF + Logistic Regression** | 0.872 | n/a | **0.43 ms** | **$0** |
 | Llama 3.1 8B, zero-shot | 0.829 | −0.044 [−0.092, +0.005] | 238 ms | $0.013 |
 | Llama 3.1 8B, few-shot CoT | 0.861 | −0.011 [−0.062, +0.032] | 273 ms | $0.022 |
 | Llama 3.3 70B, zero-shot | 0.864 | −0.008 [−0.051, +0.035] | 773 ms | $0.138 |
@@ -29,7 +29,7 @@ Both latencies start from raw text: the classifier figure includes TF-IDF vector
   A bigger model alone doesn't win.
 - **The 70B model with few-shot CoT is the only setup that wins,** by +0.050 macro F1. It is
   significant: the paired 95% CI excludes zero. It fixes 26 of the baseline's 38 errors and
-  makes 12 new ones. But it is about **2,600× slower** (1.2 s vs 0.45 ms per ticket, both
+  makes 12 new ones. But it is about **2,700× slower** (1.2 s vs 0.43 ms per ticket, both
   from raw text) and costs about $0.25 per 1,000 tickets.
 
 ### The best answer is both: a hybrid router
@@ -206,7 +206,7 @@ that at least one system got wrong, with every system's prediction side by side.
 
 | System | p50 | p95 |
 |---|---|---|
-| TF-IDF + LR, from raw text (vectorize + predict) | 0.45 ms | 0.70 ms |
+| TF-IDF + LR, from raw text (vectorize + predict) | 0.43 ms | 0.51 ms |
 | TF-IDF + LR, excluding vectorization | 0.18 ms | 0.23 ms |
 | 8B zero-shot | 238 ms | 360 ms |
 | 8B few-shot CoT | 273 ms | 384 ms |
@@ -268,12 +268,13 @@ p95 2,834 ms, $0.253 per 1,000 tickets.
   - `predict` on already vectorized text: 0.18 ms
   - `predict_proba` on already vectorized text: 0.13 ms
 
-  An LLM receives raw text, so the fair comparison is from raw text, about **0.45 ms**.
-  That's the figure this README uses for every speed ratio. The committed
-  [`eval_summary.md`](artifacts/eval_summary.md) was generated before `baseline.py` timed
-  from raw text, so its 0.18 ms and "6,703x" exclude vectorization. The current code
-  measures from raw text (0.40–0.44 ms p50 across three runs), so a re-run will report the
-  smaller ratio.
+  An LLM receives raw text, so every speed ratio in this README is measured from raw text:
+  0.43 ms in [`eval_summary.md`](artifacts/eval_summary.md), and 0.45 ms on the router's
+  `predict_proba` path in [`hybrid_summary.md`](artifacts/hybrid_summary.md).
+  `baseline.py` warms up, then times every ticket 3 times and keeps the median. Even so,
+  separate runs on a busy laptop ranged from 0.42 to 0.51 ms p50, so the speed ratio is
+  "roughly 2,300–2,800×", not a precise constant. The conclusion doesn't depend on which
+  end of that range is right.
 
 ### When an LLM is the right choice
 
@@ -313,12 +314,13 @@ cp .env.example .env    # then fill in OPENAI_API_KEY, OPENAI_BASE_URL, EVAL_MOD
 
 | Command | What it does |
 |---|---|
-| `uv run pytest` | Runs the test suite (42 tests, no network) |
+| `uv run pytest` | Runs the test suite (46 tests, no network) |
 | `uv run python -m llm_classifier_eval.dataset` | Checks that the data loads and splits correctly |
 | `uv run python -m llm_classifier_eval.baseline` | Trains and scores the classical baseline only |
 | `uv run --env-file .env python -m llm_classifier_eval.analyze --test-per-class 3 --out-dir /tmp/smoke` | **Smoke test** (12 tickets): run this first to check the key and prompts without touching `artifacts/` |
 | `uv run --env-file .env python -m llm_classifier_eval.analyze --test-per-class 75 --models meta-llama/llama-3.1-8b-instruct,meta-llama/llama-3.3-70b-instruct` | Reproduces the committed results |
-| `uv run python -m llm_classifier_eval.analyze --skip-llm` | Baseline-only report, no API calls |
+| `uv run python -m llm_classifier_eval.analyze --baseline-only` | Re-runs the baseline and reuses the saved LLM results in `artifacts/`: regenerates all three eval artifacts with no API calls |
+| `uv run python -m llm_classifier_eval.analyze --skip-llm` | Baseline-only report with no LLM rows, no API calls |
 | `uv run --env-file .env python -m llm_classifier_eval.hybrid --test-per-class 75 --price-in 0.59 --price-out 0.79` | Hybrid router sweep (calls the LLM only for the 40% routing set; about 130 calls) |
 | `uv run python -m llm_classifier_eval.hybrid --rescore --price-in 0.59 --price-out 0.79` | Re-scores the saved hybrid predictions and redraws the chart, with no API calls |
 
@@ -327,6 +329,9 @@ cp .env.example .env    # then fill in OPENAI_API_KEY, OPENAI_BASE_URL, EVAL_MOD
 - `--models a,b` (default `$EVAL_MODELS`, then `$EVAL_MODEL`).
 - `--sleep-sec S` (pause between requests, default 0.5).
 - `--out-dir DIR` (default `artifacts`).
+- `--baseline-only`: rebuild the LLM rows from the saved `eval_report.json` and
+  `misclassifications.csv`. It checks that the tickets match and that the rebuilt
+  predictions reproduce each saved F1.
 - `--skip-llm`.
 
 ### Environment variables
@@ -370,4 +375,6 @@ Every API call is faked, so the suite is free and runs offline.
 | [`artifacts/hybrid_predictions.csv`](artifacts/hybrid_predictions.csv) | Each ticket's classifier answer, confidence and latency, plus the LLM answer if it was routed. Lets `--rescore` rebuild every hybrid artifact without API calls. |
 
 The committed artifacts come from full runs on 2026-12-20 with `test_per_class=75`:
-`analyze.py` with both models, and `hybrid.py` with the 70B. Running `analyze.py` with the default `--out-dir` again overwrites them.
+`analyze.py` with both models, and `hybrid.py` with the 70B. The baseline rows of the eval
+artifacts were regenerated on 2026-12-21 with `--baseline-only`, reusing the 2026-12-20
+LLM results unchanged. Running `analyze.py` with the default `--out-dir` again overwrites them.

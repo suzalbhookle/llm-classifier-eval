@@ -171,6 +171,14 @@ def write_summary(report: dict, path: Path) -> None:
         "# Classifier Evaluation: Trained Baseline vs LLM",
         "",
         f"- Generated: {report['generated_at']}",
+        *(
+            [
+                f"- LLM results reused from the run at {report['llm_generated_at']} "
+                "(`--baseline-only`: no API calls; baseline re-run, significance re-tested)"
+            ]
+            if report.get("llm_generated_at")
+            else []
+        ),
         f"- Test set: {report['test_size']} tickets ({report['test_per_class']} per class, seed 42)",
         f"- Training set (baseline only): {report['train_size']} labeled tickets",
         f"- LLM models: {models}",
@@ -227,6 +235,53 @@ def write_summary(report: dict, path: Path) -> None:
     path.write_text("\n".join(md))
 
 
+def load_saved_llm_results(out_dir: Path, test_df: pd.DataFrame) -> tuple[list[dict], dict]:
+    """Rebuild the saved LLM runs, including per-ticket predictions, without any API calls.
+
+    misclassifications.csv lists every ticket that at least one system got wrong, so a
+    ticket missing from it was answered correctly by every system: its prediction is its
+    label. Raises ValueError unless the saved run used exactly this test set.
+    Returns (llm runs, saved report).
+    """
+    rep_path, mis_path = out_dir / "eval_report.json", out_dir / "misclassifications.csv"
+    if not (rep_path.exists() and mis_path.exists()):
+        raise ValueError(f"need {rep_path} and {mis_path} from a previous full run")
+    saved = json.loads(rep_path.read_text())
+    if saved.get("test_size") != len(test_df):
+        raise ValueError(
+            f"saved run has {saved.get('test_size')} test tickets, this test set has {len(test_df)}"
+        )
+    mis = pd.read_csv(mis_path, index_col="test_idx", keep_default_na=False, na_values=[""])
+    if not mis.index.isin(test_df.index).all() or not (
+        mis["text"] == test_df["text"].loc[mis.index]
+    ).all():
+        raise ValueError("misclassifications.csv does not match this test set")
+
+    runs = []
+    for r in saved.get("llm", []):
+        col = f"{r['key']}_pred"
+        if col not in mis.columns:
+            raise ValueError(f"no per-ticket predictions for {r['key']} in {mis_path}")
+        preds = test_df["label"].astype(str).tolist()
+        errors: list[str | None] = [None] * len(test_df)
+        for i, p in mis[col].items():
+            preds[i] = p
+        err_col = f"{r['key']}_error"
+        if err_col in mis.columns:
+            for i, e in mis[err_col].items():
+                errors[i] = None if pd.isna(e) else e
+        # The rebuild must reproduce the saved score exactly, or the files are inconsistent
+        scored = [k for k, p in enumerate(preds) if p != API_ERROR]
+        f1 = f1_score(
+            test_df["label"].iloc[scored], [preds[k] for k in scored],
+            labels=LABELS, average="macro", zero_division=0,
+        ) if scored else float("nan")
+        if not (math.isclose(f1, r["macro_f1"], abs_tol=1e-9) or (math.isnan(f1) and math.isnan(r["macro_f1"]))):
+            raise ValueError(f"rebuilt {r['key']} predictions give F1 {f1:.6f}, saved {r['macro_f1']:.6f}")
+        runs.append({**r, "predictions": preds, "error_details": errors})
+    return runs, saved
+
+
 def parse_models(arg: str | None) -> list[str]:
     raw = arg or os.getenv("EVAL_MODELS") or os.getenv("EVAL_MODEL") or DEFAULT_MODEL
     return [m.strip() for m in raw.split(",") if m.strip()]
@@ -234,9 +289,21 @@ def parse_models(arg: str | None) -> list[str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--test-per-class", type=int, default=15)
+    parser.add_argument(
+        "--test-per-class",
+        type=int,
+        help="Tickets per class (default 15; with --baseline-only, the saved run's value)",
+    )
     parser.add_argument("--sleep-sec", type=float, default=float(os.getenv("SLEEP_SEC", "0.5")))
-    parser.add_argument("--skip-llm", action="store_true", help="Baseline only (no API calls)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--skip-llm", action="store_true", help="Baseline only; the report has no LLM results"
+    )
+    mode.add_argument(
+        "--baseline-only",
+        action="store_true",
+        help="Re-run the baseline and reuse the saved LLM results in --out-dir (no API calls)",
+    )
     parser.add_argument(
         "--models",
         help="Comma-separated model IDs (default: $EVAL_MODELS, then $EVAL_MODEL)",
@@ -249,6 +316,17 @@ def main() -> None:
     )
     args = parser.parse_args()
     out = args.out_dir
+    if args.baseline_only and args.models:
+        parser.error("--models cannot be used with --baseline-only (LLM results are reused)")
+
+    saved = None
+    if args.baseline_only and args.test_per_class is None:
+        rep_path = out / "eval_report.json"
+        if not rep_path.exists():
+            parser.error(f"--baseline-only needs a previous full run in {out}")
+        args.test_per_class = json.loads(rep_path.read_text())["test_per_class"]
+    if args.test_per_class is None:
+        args.test_per_class = 15
 
     train_df, test_df = load_and_split_data(test_per_class=args.test_per_class)
 
@@ -262,7 +340,18 @@ def main() -> None:
     add_ci(baseline_full, full_test_df)
 
     llm_results, models = [], []
-    if not args.skip_llm:
+    if args.baseline_only:
+        try:
+            llm_results, saved = load_saved_llm_results(out, test_df)
+        except ValueError as e:
+            parser.error(str(e))
+        models = saved.get("llm_models", [])
+        print(f"Reusing {len(llm_results)} saved LLM runs from {saved['generated_at']} (no API calls)")
+        for res in llm_results:
+            # Predictions are reused; significance is re-tested against the new baseline run
+            add_ci(res, test_df)
+            add_paired_diff(res, baseline, test_df)
+    elif not args.skip_llm:
         client, _ = make_client()
         models = parse_models(args.models)
         for model in models:
@@ -278,6 +367,8 @@ def main() -> None:
         "test_size": len(test_df),
         "train_size": len(train_df),
         "llm_models": models,
+        # When the LLM rows were reused, when they were actually produced
+        "llm_generated_at": (saved.get("llm_generated_at") or saved["generated_at"]) if saved else None,
         "baseline": baseline,
         "baseline_full_test": baseline_full,
         "llm": llm_results,
