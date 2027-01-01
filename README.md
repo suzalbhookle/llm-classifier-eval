@@ -314,7 +314,8 @@ cp .env.example .env    # then fill in OPENAI_API_KEY, OPENAI_BASE_URL, EVAL_MOD
 
 | Command | What it does |
 |---|---|
-| `uv run pytest` | Runs the test suite (46 tests, no network) |
+| `uv run pytest` | Runs the test suite (75 tests, no LLM calls) |
+| `uv run llm-classifier-eval --help` | The installed command; same as `python -m llm_classifier_eval.analyze` |
 | `uv run python -m llm_classifier_eval.dataset` | Checks that the data loads and splits correctly |
 | `uv run python -m llm_classifier_eval.baseline` | Trains and scores the classical baseline only |
 | `uv run --env-file .env python -m llm_classifier_eval.analyze --test-per-class 3 --out-dir /tmp/smoke` | **Smoke test** (12 tickets): run this first to check the key and prompts without touching `artifacts/` |
@@ -358,9 +359,71 @@ schema failure rate is high, check that first.
 - latency recorded only on success;
 - bootstrap and paired CIs, and the verdict logic;
 - the hybrid router's thresholds, fallback to the classifier on LLM failure, and latency and
-  cost accounting.
+  cost accounting;
+- custom label sets: the baseline, both bootstrap functions, the LLM runner and the router;
+- input validation, `on_progress` and early stopping, and a missing API key;
+- the default prompts staying exactly the same text.
 
-Every API call is faked, so the suite is free and runs offline.
+Every LLM call is faked, so the suite costs nothing. One dataset test downloads 20
+Newsgroups (about 14 MB) the first time it runs; CI caches it.
+
+## Use it as a library
+
+Every function defaults to the four newsgroup labels above, so the published results are
+unchanged. Pass `labels` to use your own. DataFrames need `text` and `label` columns.
+
+```python
+import pandas as pd
+
+from llm_classifier_eval.baseline import run_baseline
+from llm_classifier_eval.llm_runner import MissingAPIKeyError, evaluate_llm, make_client
+
+labels = ["billing", "bug", "feature_request"]
+train = pd.DataFrame({
+    "text": ["I was charged twice", "refund my last invoice", "card payment failed",
+             "app crashes on save", "error 500 when I log in", "screen freezes on upload",
+             "please add dark mode", "can you support CSV export", "add a Slack integration"],
+    "label": ["billing"] * 3 + ["bug"] * 3 + ["feature_request"] * 3,
+})
+test = pd.DataFrame({
+    "text": ["double charge on my card", "crash after the update", "add export to PDF"],
+    "label": labels,
+})
+
+# Trained classifier: metrics, predictions and the fitted sklearn Pipeline
+res = run_baseline(train, test, labels=labels)
+print(res["macro_f1"], res["pipeline"].predict(["why was I billed twice?"]))
+
+# LLM: few-shot examples are (text, reasoning, label), required for few_shot_cot with
+# custom labels. The newsgroup examples are never used for them.
+examples = [
+    ("I was charged twice this month.", "Payment problem.", "billing"),
+    ("The app crashes when I tap save.", "Something is broken.", "bug"),
+    ("Please add a dark mode.", "Asks for something new.", "feature_request"),
+]
+
+def progress(done, total, prompt_tokens, completion_tokens):
+    print(f"{done}/{total} rows, {prompt_tokens + completion_tokens} tokens")
+    return prompt_tokens < 50_000  # returning False stops; remaining rows become NOT_RUN
+
+try:
+    client, model = make_client()  # reads OPENAI_API_KEY, OPENAI_BASE_URL, EVAL_MODEL
+except MissingAPIKeyError as e:
+    raise SystemExit(f"ERROR: {e}")
+
+llm = evaluate_llm(test, client, model, "few_shot_cot", labels=labels,
+                   few_shot_examples=examples, on_progress=progress)
+print(llm["macro_f1"], llm["n_not_run"], llm["api_error_rate"])
+```
+
+Also label-aware: `bootstrap_f1_ci`, `paired_bootstrap_f1_diff_ci`, `add_ci` and
+`add_paired_diff` in `analyze`, and `combine` and `score_rate` in `hybrid`; each takes an
+optional `labels=`. `evaluate_llm` raises `ValueError` for empty or duplicate labels, a
+few-shot example with an unknown label, or `few_shot_cot` with custom labels and no
+examples. A run stopped through `on_progress` is never counted as complete.
+
+Bootstrap CIs need a real test set. Macro F1 is computed over every label, so on a handful
+of tickets many resamples miss a label entirely and score it 0.
 
 ## Artifacts
 
