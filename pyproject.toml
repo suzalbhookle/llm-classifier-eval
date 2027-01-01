@@ -1,6 +1,6 @@
 [project]
 name = "llm-classifier-eval"
-version = "0.1.0"
+version = "1.1.0"
 description = "Benchmark a trained TF-IDF + Logistic Regression classifier against OpenAI-compatible LLMs and a hybrid router on multi-class text classification: accuracy with bootstrap CIs, latency, cost and reliability."
 readme = "README.md"
 license = "MIT"
