@@ -19,7 +19,13 @@ from sklearn.metrics import f1_score
 
 from llm_classifier_eval.baseline import run_baseline
 from llm_classifier_eval.dataset import CATEGORY_MAP, load_and_split_data
-from llm_classifier_eval.llm_runner import API_ERROR, DEFAULT_MODEL, evaluate_llm, make_client
+from llm_classifier_eval.llm_runner import (
+    DEFAULT_MODEL,
+    UNSCORED,
+    MissingAPIKeyError,
+    evaluate_llm,
+    make_client,
+)
 
 ARTIFACTS = Path("artifacts")
 LABELS = list(CATEGORY_MAP.values())
@@ -31,12 +37,31 @@ MIN_MEANINGFUL_F1_GAP = 0.03
 MAX_API_ERROR_RATE = 0.05
 
 
+# Per-row lists and objects that must never reach eval_report.json. json.dumps runs with
+# default=str, which would silently write a fitted Pipeline as its text repr.
+_NOT_IN_JSON = ("predictions", "error_details", "row_latencies_ms", "pipeline")
+
+
+def slim(r: dict) -> dict:
+    """A result dict without per-row lists or fitted models, for the JSON report."""
+    return {k: v for k, v in r.items() if k not in _NOT_IN_JSON}
+
+
 def is_complete(res: dict) -> bool:
-    return not math.isnan(res["macro_f1"]) and res["api_error_rate"] <= MAX_API_ERROR_RATE
+    """Scored on (almost) every ticket: few API errors, and not stopped early."""
+    return (
+        not math.isnan(res["macro_f1"])
+        and res["api_error_rate"] <= MAX_API_ERROR_RATE
+        and res.get("n_not_run", 0) == 0
+    )
 
 
-def bootstrap_f1_ci(y_true, y_pred, n_boot: int = 1000, seed: int = 42) -> tuple[float, float]:
-    """95% bootstrap CI for macro F1. Small test sets make point estimates noisy."""
+def bootstrap_f1_ci(
+    y_true, y_pred, n_boot: int = 1000, seed: int = 42, labels=None
+) -> tuple[float, float]:
+    """95% bootstrap CI for macro F1 over labels (default: the demo labels).
+    Small test sets make point estimates noisy."""
+    labels = LABELS if labels is None else list(labels)
     y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)
     if len(y_true) == 0:
         return float("nan"), float("nan")
@@ -45,19 +70,21 @@ def bootstrap_f1_ci(y_true, y_pred, n_boot: int = 1000, seed: int = 42) -> tuple
     for _ in range(n_boot):
         idx = rng.integers(0, len(y_true), len(y_true))
         scores.append(
-            f1_score(y_true[idx], y_pred[idx], labels=LABELS, average="macro", zero_division=0)
+            f1_score(y_true[idx], y_pred[idx], labels=labels, average="macro", zero_division=0)
         )
     return float(np.percentile(scores, 2.5)), float(np.percentile(scores, 97.5))
 
 
 def paired_bootstrap_f1_diff_ci(
-    y_true, y_a, y_b, n_boot: int = 1000, seed: int = 42
+    y_true, y_a, y_b, n_boot: int = 1000, seed: int = 42, labels=None
 ) -> tuple[float, float]:
     """95% CI for macro F1(a) - F1(b), both scored on the same tickets.
 
     Resampling the same rows for both systems cancels ticket difficulty, so this is
     much tighter (and correct) compared with checking whether two separate CIs overlap.
+    labels defaults to the demo labels.
     """
+    labels = LABELS if labels is None else list(labels)
     y_true, y_a, y_b = np.asarray(y_true), np.asarray(y_a), np.asarray(y_b)
     if len(y_true) == 0:
         return float("nan"), float("nan")
@@ -66,26 +93,28 @@ def paired_bootstrap_f1_diff_ci(
     for _ in range(n_boot):
         idx = rng.integers(0, len(y_true), len(y_true))
         f = lambda y: f1_score(  # noqa: E731
-            y_true[idx], y[idx], labels=LABELS, average="macro", zero_division=0
+            y_true[idx], y[idx], labels=labels, average="macro", zero_division=0
         )
         diffs.append(f(y_a) - f(y_b))
     return float(np.percentile(diffs, 2.5)), float(np.percentile(diffs, 97.5))
 
 
-def add_paired_diff(res: dict, baseline: dict, test_df: pd.DataFrame) -> None:
-    keep = [i for i, p in enumerate(res["predictions"]) if p != API_ERROR]
+def add_paired_diff(res: dict, baseline: dict, test_df: pd.DataFrame, labels=None) -> None:
+    """Paired CI of res vs baseline, on the rows res actually scored."""
+    keep = [i for i, p in enumerate(res["predictions"]) if p not in UNSCORED]
     res["f1_diff_vs_baseline_ci95"] = paired_bootstrap_f1_diff_ci(
         test_df["label"].iloc[keep].tolist(),
         [res["predictions"][i] for i in keep],
         [baseline["predictions"][i] for i in keep],
+        labels=labels,
     )
 
 
-def add_ci(res: dict, test_df: pd.DataFrame) -> None:
-    keep = [i for i, p in enumerate(res["predictions"]) if p != API_ERROR]
+def add_ci(res: dict, test_df: pd.DataFrame, labels=None) -> None:
+    keep = [i for i, p in enumerate(res["predictions"]) if p not in UNSCORED]
     y_true = test_df["label"].iloc[keep].tolist()
     y_pred = [res["predictions"][i] for i in keep]
-    res["macro_f1_ci95"] = bootstrap_f1_ci(y_true, y_pred)
+    res["macro_f1_ci95"] = bootstrap_f1_ci(y_true, y_pred, labels=labels)
 
 
 def recommend(baseline: dict, llms: list[dict]) -> list[str]:
@@ -95,14 +124,16 @@ def recommend(baseline: dict, llms: list[dict]) -> list[str]:
 
     usable = [r for r in llms if is_complete(r)]
     excluded = [
-        f"- Excluded **{r['model']}**: {r['api_error_rate']:.1%} API errors, only "
-        f"{r['n_scored']}/{r['n_total']} tickets scored, so its F1 is not comparable."
+        f"- Excluded **{r['model']}**: {r['api_error_rate']:.1%} API errors"
+        + (f", stopped early with {r['n_not_run']} tickets not run" if r.get("n_not_run") else "")
+        + f", only {r['n_scored']}/{r['n_total']} tickets scored, so its F1 is not comparable."
         for r in llms
         if not is_complete(r)
     ]
     if not usable:
         return [
-            "No LLM run completed with few enough API errors; no quality comparison is possible.",
+            "No LLM run completed with few enough API errors (and without stopping early); "
+            "no quality comparison is possible.",
             *excluded,
         ]
     best = max(usable, key=lambda r: r["macro_f1"])
@@ -271,7 +302,7 @@ def load_saved_llm_results(out_dir: Path, test_df: pd.DataFrame) -> tuple[list[d
             for i, e in mis[err_col].items():
                 errors[i] = None if pd.isna(e) else e
         # The rebuild must reproduce the saved score exactly, or the files are inconsistent
-        scored = [k for k, p in enumerate(preds) if p != API_ERROR]
+        scored = [k for k, p in enumerate(preds) if p not in UNSCORED]
         f1 = f1_score(
             test_df["label"].iloc[scored], [preds[k] for k in scored],
             labels=LABELS, average="macro", zero_division=0,
@@ -328,6 +359,15 @@ def main() -> None:
     if args.test_per_class is None:
         args.test_per_class = 15
 
+    # Fail fast on a missing API key, before loading data and training
+    client = None
+    if not (args.skip_llm or args.baseline_only):
+        try:
+            client, _ = make_client()
+        except MissingAPIKeyError as e:
+            print(f"ERROR: {e}")
+            raise SystemExit(1) from None
+
     train_df, test_df = load_and_split_data(test_per_class=args.test_per_class)
 
     baseline = run_baseline(train_df, test_df)
@@ -351,8 +391,7 @@ def main() -> None:
             # Predictions are reused; significance is re-tested against the new baseline run
             add_ci(res, test_df)
             add_paired_diff(res, baseline, test_df)
-    elif not args.skip_llm:
-        client, _ = make_client()
+    elif client is not None:
         models = parse_models(args.models)
         for model in models:
             for strategy in ("zero_shot", "few_shot_cot"):
@@ -376,10 +415,6 @@ def main() -> None:
     report["recommendation"] = recommend(baseline, llm_results)
 
     out.mkdir(parents=True, exist_ok=True)
-
-    # JSON report without bulky per-row lists
-    def slim(r):
-        return {k: v for k, v in r.items() if k not in ("predictions", "error_details", "row_latencies_ms")}
 
     json_report = {
         **report,

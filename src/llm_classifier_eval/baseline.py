@@ -21,8 +21,14 @@ def make_pipeline() -> Pipeline:
     )
 
 
-def run_baseline(train_df, test_df):
-    # Trains a TF-IDF + LogisticRegression model
+def run_baseline(train_df, test_df, labels=None):
+    """Train TF-IDF + Logistic Regression on train_df and score it on test_df.
+
+    Both frames need "text" and "label" columns. labels is the label set used for the
+    macro metrics and the report (default: the demo newsgroup labels). The fitted
+    sklearn Pipeline is returned under "pipeline"; it is not JSON-serialisable, so
+    analyze.slim() drops it from eval_report.json.
+    """
 
     print("Training TF-IDF + Logistic Regression baseline...")
 
@@ -54,7 +60,9 @@ def run_baseline(train_df, test_df):
     latencies_ms = np.median(np.array(passes), axis=0)
 
     # Calculate macro metrics
-    labels = list(CATEGORY_MAP.values())
+    labels = list(CATEGORY_MAP.values()) if labels is None else list(labels)
+    if not labels:
+        raise ValueError("labels must not be empty")
     precision, recall, f1, _ = precision_recall_fscore_support(
         test_df["label"], preds, labels=labels, average="macro", zero_division=0
     )
@@ -70,8 +78,9 @@ def run_baseline(train_df, test_df):
         "p95_latency_ms": float(np.percentile(latencies_ms, 95)),
         "predictions": [str(p) for p in preds],
         "classification_report": classification_report(
-            test_df["label"], preds, labels=labels
+            test_df["label"], preds, labels=labels, zero_division=0
         ),
+        "pipeline": pipe,
     }
 
     return results

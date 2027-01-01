@@ -34,7 +34,7 @@ from llm_classifier_eval.analyze import (
 )
 from llm_classifier_eval.baseline import make_pipeline
 from llm_classifier_eval.dataset import load_and_split_data
-from llm_classifier_eval.llm_runner import evaluate_llm, make_client
+from llm_classifier_eval.llm_runner import MissingAPIKeyError, evaluate_llm, make_client
 
 ROUTE_RATES = (0.0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40)
 DEFAULT_HYBRID_MODEL = "meta-llama/llama-3.3-70b-instruct"
@@ -54,12 +54,14 @@ def thresholds_for_rates(oof_conf: np.ndarray, rates=ROUTE_RATES) -> dict[float,
     return {r: (-np.inf if r == 0 else float(np.quantile(oof_conf, r))) for r in rates}
 
 
-def combine(base_preds, llm_preds, routed) -> tuple[list[str], int]:
+def combine(base_preds, llm_preds, routed, labels=None) -> tuple[list[str], int]:
     """Use the LLM answer for routed tickets, and fall back to the classifier when the LLM
-    failed (API error or schema failure). Returns (predictions, n_fallbacks)."""
+    gave no valid label (API error, schema failure, or NOT_RUN after an early stop).
+    labels defaults to the demo labels. Returns (predictions, n_fallbacks)."""
+    valid = set(LABELS if labels is None else labels)
     out, fallbacks = [], 0
     for b, l, r in zip(base_preds, llm_preds, routed):
-        if r and l in LABELS:
+        if r and l in valid:
             out.append(l)
         else:
             out.append(b)
@@ -87,9 +89,13 @@ def cost_per_1k(prompt_per_1k, completion_per_1k, price_in, price_out):
     return (prompt_per_1k * price_in + completion_per_1k * price_out) / 1e6
 
 
-def score_rate(rate, thr, y_true, base_preds, base_lat, conf, llm, per_call_tokens, ref_preds=None):
+def score_rate(
+    rate, thr, y_true, base_preds, base_lat, conf, llm, per_call_tokens, ref_preds=None, labels=None
+):
+    """Score one routing rate. labels defaults to the demo labels."""
+    labels = LABELS if labels is None else list(labels)
     routed = conf < thr
-    preds, fallbacks = combine(base_preds, llm["preds"], routed)
+    preds, fallbacks = combine(base_preds, llm["preds"], routed, labels=labels)
     llm_lat = np.array([x if x is not None and not pd.isna(x) else 0.0 for x in llm["latency"]])
     lat = base_lat + np.where(routed, llm_lat, 0.0)
     n_routed = int(routed.sum())
@@ -100,12 +106,12 @@ def score_rate(rate, thr, y_true, base_preds, base_lat, conf, llm, per_call_toke
         "actual_route_rate": n_routed / n,
         "n_routed": n_routed,
         "llm_fallbacks": fallbacks,
-        "macro_f1": float(f1_score(y_true, preds, labels=LABELS, average="macro", zero_division=0)),
+        "macro_f1": float(f1_score(y_true, preds, labels=labels, average="macro", zero_division=0)),
         "accuracy": float(accuracy_score(y_true, preds)),
-        "macro_f1_ci95": bootstrap_f1_ci(y_true, preds),
-        "f1_diff_vs_baseline_ci95": paired_bootstrap_f1_diff_ci(y_true, preds, base_preds),
+        "macro_f1_ci95": bootstrap_f1_ci(y_true, preds, labels=labels),
+        "f1_diff_vs_baseline_ci95": paired_bootstrap_f1_diff_ci(y_true, preds, base_preds, labels=labels),
         # Paired against the LLM answering every ticket (a separate run of the same model)
-        "f1_diff_vs_llm_all_ci95": paired_bootstrap_f1_diff_ci(y_true, preds, ref_preds)
+        "f1_diff_vs_llm_all_ci95": paired_bootstrap_f1_diff_ci(y_true, preds, ref_preds, labels=labels)
         if ref_preds is not None
         else None,
         # Accuracy on the routed tickets only: why routing helps
@@ -294,6 +300,7 @@ def plot_tradeoff(rep: dict, path: Path) -> None:
 
 def collect(args, test_df) -> tuple[dict, pd.DataFrame]:
     """Train, time the classifier, and call the LLM on the largest routing set."""
+    client, _ = make_client()  # fail fast on a missing key, before the slow steps
     train_df = load_and_split_data(test_per_class=args.test_per_class)[0]
     print("Computing out-of-fold confidence on the training set...")
     thresholds = thresholds_for_rates(oof_confidences(train_df))
@@ -304,7 +311,6 @@ def collect(args, test_df) -> tuple[dict, pd.DataFrame]:
 
     to_llm = np.flatnonzero(conf < thresholds[max(ROUTE_RATES)])
     print(f"Routing {len(to_llm)}/{len(test_df)} tickets to {args.model} ({args.strategy})...")
-    client, _ = make_client()
     res = evaluate_llm(
         test_df.iloc[to_llm].reset_index(drop=True), client, args.model, args.strategy, sleep_sec=args.sleep_sec
     )
@@ -362,7 +368,11 @@ def main() -> None:
             raise SystemExit("hybrid_predictions.csv does not match this test set")
         print(f"Re-scoring saved predictions for {meta['llm_model']} (no API calls)")
     else:
-        meta, preds = collect(args, test_df)
+        try:
+            meta, preds = collect(args, test_df)
+        except MissingAPIKeyError as e:
+            print(f"ERROR: {e}")
+            raise SystemExit(1) from None
         preds.to_csv(out / "hybrid_predictions.csv", index_label="test_idx")
 
     thresholds = {float(k): (-np.inf if v is None else v) for k, v in meta["thresholds"].items()}
