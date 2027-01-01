@@ -1,0 +1,29 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      # One test downloads the 20 Newsgroups dataset (~14 MB); cache it between runs
+      - name: Cache scikit-learn datasets
+        uses: actions/cache@v4
+        with:
+          path: ~/scikit_learn_data
+          key: sklearn-data-20newsgroups-v1
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Run tests
+        run: uv run pytest
